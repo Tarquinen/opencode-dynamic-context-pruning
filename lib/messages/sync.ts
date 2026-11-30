@@ -122,3 +122,55 @@ export const syncCompressionBlocks = (
         })
     }
 }
+
+export const reconcileCompressionBlocks = (
+    state: SessionState,
+    logger: Logger,
+    presentMessageIds: ReadonlySet<string>,
+): number => {
+    const messagesState = state.prune.messages
+    if (!messagesState?.blocksById?.size) {
+        return 0
+    }
+
+    let droppedCount = 0
+
+    for (const [blockId, block] of messagesState.blocksById) {
+        const effectiveMessageIds = Array.isArray(block.effectiveMessageIds)
+            ? block.effectiveMessageIds
+            : []
+        if (effectiveMessageIds.length === 0) {
+            continue
+        }
+        if (!effectiveMessageIds.some((id) => !presentMessageIds.has(id))) {
+            continue
+        }
+
+        messagesState.blocksById.delete(blockId)
+        messagesState.activeBlockIds.delete(blockId)
+
+        const mappedBlockId = messagesState.activeByAnchorMessageId.get(block.anchorMessageId)
+        if (mappedBlockId === blockId) {
+            messagesState.activeByAnchorMessageId.delete(block.anchorMessageId)
+        }
+
+        for (const entry of messagesState.byMessageId.values()) {
+            if (Array.isArray(entry.allBlockIds)) {
+                entry.allBlockIds = entry.allBlockIds.filter((id) => id !== blockId)
+            }
+            if (Array.isArray(entry.activeBlockIds)) {
+                entry.activeBlockIds = entry.activeBlockIds.filter((id) => id !== blockId)
+            }
+        }
+
+        droppedCount++
+    }
+
+    if (droppedCount > 0) {
+        logger.warn("Dropped compression blocks whose target messages are absent", {
+            droppedCount,
+        })
+    }
+
+    return droppedCount
+}
