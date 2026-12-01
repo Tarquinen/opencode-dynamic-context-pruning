@@ -32,6 +32,7 @@ import { history, project } from "./messages"
 import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
 import { rpc } from "./rpc"
+import { runV2SessionHook } from "./session-hook"
 
 // Extension point for future model-invisible V2 reports. Never use synthetic()
 // here: its text would enter the model's context, unlike V1 ignored messages.
@@ -178,75 +179,18 @@ export async function setup(ctx: Plugin.Context) {
         for (const model of editor.list())
             limits.set(`${model.providerID}/${model.id}`, model.limit.context)
     })
-    for (const kind of ["context", "compaction"] as const)
+    for (const kind of ["context", "compaction", "generate"] as const)
         await ctx.session.hook(kind, (event) =>
-            serial(event.sessionID, async () => {
-                const { state, entries, session, messages } = await load(
-                    event.sessionID,
-                    event.agent,
-                )
-                if (state.isSubAgent && !config.experimental.allowSubAgents) {
-                    delete event.tools?.compress
-                    return
-                }
-                if (state.compressPermission === "deny") delete event.tools?.compress
-                state.modelContextLimit = limits.get(`${event.model.providerID}/${event.model.id}`)
-                state.systemPromptTokens = countTokens(
-                    event.system.map((part) => part.text).join("\n"),
-                )
-                const view = project(event.messages, entries, {
-                    ...session,
-                    agent: event.agent,
-                    model: event.model,
-                })
-                stripHallucinations(view.messages, state.idFormat)
-                assignMessageRefs(state, view.messages)
-                // Compaction may select only a prefix; block origins can be in the retained tail.
-                syncCompressionBlocks(state, logger, messages)
-                syncToolCache(state, config, logger, view.messages)
-                buildToolIdList(state, view.messages)
-                prune(state, logger, config, view.messages, view.summaryBase)
-                await injectExtendedSubAgentResults(
+            serial(event.sessionID, () =>
+                runV2SessionHook(kind, event, {
                     client,
-                    state,
-                    logger,
-                    view.messages,
-                    config.experimental.allowSubAgents,
-                )
-                const priorities = buildPriorityMap(config, state, view.messages)
-                prompts.reload()
-                injectCompressNudges(
-                    state,
                     config,
                     logger,
-                    view.messages,
-                    prompts.getRuntimePrompts(),
-                    priorities,
-                    kind === "context",
-                )
-                injectMessageIds(state, config, view.messages, priorities)
-                applyPendingManualTrigger(state, view.messages, logger)
-                event.messages = view.restore()
-                const system = { system: event.system.map((part) => part.text) }
-                await createSystemPromptHandler(
-                    state,
-                    logger,
-                    config,
                     prompts,
-                )(
-                    {
-                        sessionID: event.sessionID,
-                        model: { limit: { context: state.modelContextLimit ?? 0 } },
-                    },
-                    system,
-                )
-                event.system = system.system.map((text, index) => ({
-                    ...event.system[index],
-                    type: "text",
-                    text,
-                }))
-                await logger.saveContext(event.sessionID, view.messages)
-            }),
+                    limits,
+                    load,
+                }),
+            ),
         )
 
     if (config.compress.permission !== "deny") {
