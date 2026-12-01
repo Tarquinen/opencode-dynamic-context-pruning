@@ -239,12 +239,7 @@ function injectAnchoredNudge(message: WithParts, nudgeText: string): void {
     }
 
     const syntheticPart = createSyntheticTextPart(message, nudgeText)
-    const firstToolIndex = message.parts.findIndex((p) => p.type === "tool")
-    if (firstToolIndex === -1) {
-        message.parts.push(syntheticPart)
-    } else {
-        message.parts.splice(firstToolIndex, 0, syntheticPart)
-    }
+    message.parts.push(syntheticPart)
 }
 
 function collectAnchoredMessages(

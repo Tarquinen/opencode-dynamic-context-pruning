@@ -211,7 +211,6 @@ export function project(native: Message[], entries: History, session: Session) {
                         : [],
                 ) ?? []
             for (const part of message.content) {
-                if (part.type === "tool-call") content.push(...added.splice(0))
                 if (
                     part.type === "tool-result" &&
                     originals.has(owners.get(part)!) &&
