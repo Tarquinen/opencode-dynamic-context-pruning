@@ -215,3 +215,51 @@ test("completed V2 compaction entries count as native compaction", () => {
     ] as unknown as Parameters<typeof history>[0]
     assert.equal(findLastCompactionTimestamp(history(entries, session)), 5)
 })
+
+test("V2 preserves synthetic Plan-mode transition messages even when in a compressed range", () => {
+    const native: Message[] = [
+        {
+            id: "msg_plan",
+            role: "user",
+            content: [
+                {
+                    type: "text",
+                    text: "<system-update>\nYou are in Plan mode. Discuss the plan.\n</system-update>",
+                },
+            ],
+        },
+        {
+            id: "msg_build",
+            role: "user",
+            content: [
+                {
+                    type: "text",
+                    text: "<system-update>\nYou are NO LONGER in Plan mode. The previous Plan restrictions no longer apply.\n</system-update>",
+                },
+            ],
+        },
+        {
+            id: "msg_user",
+            role: "user",
+            content: [{ type: "text", text: "Implement the plan" }],
+        },
+    ]
+    const view = project(native, entries(native), session)
+    const state = createSessionState("compact")
+    assignMessageRefs(state, view.messages)
+
+    // Plan-mode transition messages are not assigned message IDs
+    assert.equal(state.messageIds.byRawId.has("msg_plan"), false)
+    assert.equal(state.messageIds.byRawId.has("msg_build"), false)
+    assert.equal(state.messageIds.byRawId.has("msg_user"), true)
+
+    // Even if msg_build is marked in a compressed range, prune + restore preserves it
+    state.prune.messages.byMessageId.set("msg_build", {
+        tokenCount: 100,
+        allBlockIds: [1],
+        activeBlockIds: [1],
+    })
+    prune(state, logger, config, view.messages)
+    const restored = view.restore()
+    assert.match(JSON.stringify(restored), /You are NO LONGER in Plan mode\./)
+})
