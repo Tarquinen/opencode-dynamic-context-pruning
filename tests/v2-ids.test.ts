@@ -19,7 +19,8 @@ const { createSessionState, resetSessionState, ensureSessionInitialized } =
 const { assignMessageRefs, formatMessageRef, parseBoundaryId } = await import("../lib/message-ids")
 const { injectMessageIds, buildPriorityMap, prune, stripHallucinations } =
     await import("../lib/messages")
-const { stripHallucinationsFromString } = await import("../lib/messages/utils")
+const { stripHallucinationsFromString, cleanResponsesEvent, cleanResponsesStream } =
+    await import("../lib/messages/utils")
 const { PromptStore } = await import("../lib/prompts/store")
 const { buildCompressedBlockGuidance } = await import("../lib/prompts/extensions/nudge")
 const { createCompressRangeTool } = await import("../lib/compress/range")
@@ -142,6 +143,37 @@ test("V2 cleans echoed IDs and priorities before injecting correct protected/mes
         stripHallucinationsFromString("@4@ [high]"),
         "@4@ [high]",
         "V1 cleanup remains XML-only",
+    )
+})
+
+test("V2 removes echoed tags from the end of a Responses reply", async () => {
+    const done = (text: string) =>
+        JSON.stringify({
+            type: "response.output_item.done",
+            item: { type: "message", content: [{ type: "output_text", text }] },
+        })
+    const reminder = "<dcp-system-reminder>\nActive blocks: 1 (@b1@)\n</dcp-system-reminder>"
+    assert.equal(
+        cleanResponsesEvent(done(`See @7@.\n\n${reminder}\n@143@ [high]`)),
+        done("See @7@."),
+    )
+    assert.equal(cleanResponsesEvent(done(`${reminder} then text`)), done(`${reminder} then text`))
+    const empty = '{"type":"response.output_item.done","item":{"type":"message"}}'
+    assert.equal(cleanResponsesEvent(empty), empty)
+
+    // The HTTP stream can split an event anywhere.
+    const delta = 'data: {"type":"response.output_text.delta","delta":"@2@"}\n\n'
+    const bytes = new TextEncoder().encode(`${delta}data: ${done("Hi\n@2@")}\n\n`)
+    const body = new ReadableStream<Uint8Array>({
+        start(controller) {
+            controller.enqueue(bytes.slice(0, 100))
+            controller.enqueue(bytes.slice(100))
+            controller.close()
+        },
+    })
+    assert.equal(
+        await new Response(cleanResponsesStream(body)).text(),
+        `${delta}data: ${done("Hi")}\n\n`,
     )
 })
 
