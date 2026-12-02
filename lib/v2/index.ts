@@ -24,6 +24,7 @@ import {
     injectExtendedSubAgentResults,
     prune,
     stripHallucinations,
+    stripHallucinationsFromString,
     syncCompressionBlocks,
 } from "../messages"
 import { countTokens } from "../token-utils"
@@ -35,7 +36,7 @@ import { rpc } from "./rpc"
 
 // Extension point for future model-invisible V2 reports. Never use synthetic()
 // here: its text would enter the model's context, unlike V1 ignored messages.
-export async function report(logger: Logger, text: string, sessionID?: string) {
+async function report(logger: Logger, text: string, sessionID?: string) {
     logger.debug("V2 report (display pending)", { sessionID, text })
 }
 
@@ -56,6 +57,26 @@ export async function setup(ctx: Plugin.Context) {
         return
     }
     const logger = new Logger(config.debug)
+    const notify = async (text: string, sessionID?: string) => {
+        const mode =
+            (config as any).pruneNotification ?? (config as any).notification?.mode ?? "off"
+        if (mode === "off") {
+            logger.debug("V2 notification suppressed", { sessionID, text })
+            return
+        }
+        const tui = (ctx as any).tui
+        try {
+            if (tui?.showToast) {
+                await tui.showToast({ body: { message: text, variant: "info" } })
+                return
+            }
+        } catch (error) {
+            logger.debug("V2 toast notification failed", {
+                error: error instanceof Error ? error.message : String(error),
+            })
+        }
+        logger.info("DCP notification", { sessionID, text })
+    }
     const prompts = new PromptStore(
         logger,
         ctx.location.directory,
@@ -106,12 +127,11 @@ export async function setup(ctx: Plugin.Context) {
             prompt: async (input: {
                 path: { id: string }
                 body: { parts: Array<{ text: string }> }
-            }) =>
-                report(logger, input.body.parts.map((part) => part.text).join("\n"), input.path.id),
+            }) => notify(input.body.parts.map((part) => part.text).join("\n"), input.path.id),
         },
         tui: {
             showToast: async (input: { body: { message: string } }) =>
-                report(logger, input.body.message),
+                notify(input.body.message, undefined),
         },
     }
 
@@ -178,7 +198,7 @@ export async function setup(ctx: Plugin.Context) {
         for (const model of editor.list())
             limits.set(`${model.providerID}/${model.id}`, model.limit.context)
     })
-    for (const kind of ["context", "compaction"] as const)
+    for (const kind of ["context", "compaction", "generate"] as const)
         await ctx.session.hook(kind, (event) =>
             serial(event.sessionID, async () => {
                 const { state, entries, session, messages } = await load(
@@ -200,12 +220,12 @@ export async function setup(ctx: Plugin.Context) {
                     model: event.model,
                 })
                 stripHallucinations(view.messages, state.idFormat)
-                assignMessageRefs(state, view.messages)
                 // Compaction may select only a prefix; block origins can be in the retained tail.
                 syncCompressionBlocks(state, logger, messages)
                 syncToolCache(state, config, logger, view.messages)
                 buildToolIdList(state, view.messages)
                 prune(state, logger, config, view.messages, view.summaryBase)
+                assignMessageRefs(state, view.messages)
                 await injectExtendedSubAgentResults(
                     client,
                     state,
@@ -215,36 +235,40 @@ export async function setup(ctx: Plugin.Context) {
                 )
                 const priorities = buildPriorityMap(config, state, view.messages)
                 prompts.reload()
-                injectCompressNudges(
-                    state,
-                    config,
-                    logger,
-                    view.messages,
-                    prompts.getRuntimePrompts(),
-                    priorities,
-                    kind === "context",
-                )
-                injectMessageIds(state, config, view.messages, priorities)
-                applyPendingManualTrigger(state, view.messages, logger)
+                if (kind !== "generate") {
+                    injectCompressNudges(
+                        state,
+                        config,
+                        logger,
+                        view.messages,
+                        prompts.getRuntimePrompts(),
+                        priorities,
+                        kind === "context",
+                    )
+                    injectMessageIds(state, config, view.messages, priorities)
+                    applyPendingManualTrigger(state, view.messages, logger)
+                }
                 event.messages = view.restore()
-                const system = { system: event.system.map((part) => part.text) }
-                await createSystemPromptHandler(
-                    state,
-                    logger,
-                    config,
-                    prompts,
-                )(
-                    {
-                        sessionID: event.sessionID,
-                        model: { limit: { context: state.modelContextLimit ?? 0 } },
-                    },
-                    system,
-                )
-                event.system = system.system.map((text, index) => ({
-                    ...event.system[index],
-                    type: "text",
-                    text,
-                }))
+                if (kind !== "generate") {
+                    const system = { system: event.system.map((part) => part.text) }
+                    await createSystemPromptHandler(
+                        () => state,
+                        logger,
+                        config,
+                        prompts,
+                    )(
+                        {
+                            sessionID: event.sessionID,
+                            model: { limit: { context: state.modelContextLimit ?? 0 } },
+                        },
+                        system,
+                    )
+                    event.system = system.system.map((text, index) => ({
+                        ...event.system[index],
+                        type: "text",
+                        text,
+                    }))
+                }
                 await logger.saveContext(event.sessionID, view.messages)
             }),
         )
@@ -332,7 +356,7 @@ export async function setup(ctx: Plugin.Context) {
                             const output = { parts: [] }
                             await createCommandExecuteHandler(
                                 client,
-                                state,
+                                () => state,
                                 logger,
                                 config,
                                 ctx.location.directory,
@@ -361,29 +385,122 @@ export async function setup(ctx: Plugin.Context) {
                     },
                 })
         })
-    await ctx.rpc.register(rpc, {
-        status: async () => ({ enabled: config.commands.enabled }),
-        snapshot: ({ sessionID }) =>
-            serial(sessionID, async () => {
-                const { state, messages } = await load(sessionID)
-                syncCompressionBlocks(state, logger, messages)
-                return {
-                    manualMode: !!state.manualMode,
-                    canCompress:
-                        state.compressPermission !== "deny" &&
-                        (!state.isSubAgent || config.experimental.allowSubAgents),
-                    context: analyzeContextTokens(state, messages),
-                    stats: await buildStatsReport(state, logger),
+    const sanitizeResponseText = (text: string): string => stripHallucinationsFromString(text)
+
+    const sanitizeJsonValue = (value: unknown): unknown => {
+        if (typeof value === "string") return sanitizeResponseText(value)
+        if (Array.isArray(value)) return value.map(sanitizeJsonValue)
+        if (value && typeof value === "object") {
+            const out: Record<string, unknown> = {}
+            for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+                if (k === "text" || k === "content" || k === "output_text" || k === "summary") {
+                    out[k] = sanitizeJsonValue(v)
+                } else if (
+                    k === "output" ||
+                    k === "parts" ||
+                    k === "message" ||
+                    k === "choices" ||
+                    k === "delta"
+                ) {
+                    out[k] = sanitizeJsonValue(v)
+                } else {
+                    out[k] = v
                 }
-            }),
-        manual: ({ sessionID, enabled }) =>
-            serial(sessionID, async () => {
-                const { state } = await load(sessionID)
-                state.manualMode = enabled ? "active" : false
-                await saveSessionState(state, logger)
-                return {}
-            }),
-    })
+            }
+            return out
+        }
+        return value
+    }
+
+    const sanitizeSseBody = (body: string): string => {
+        let changed = false
+        const next = body
+            .split("\n")
+            .map((line) => {
+                if (!line.startsWith("data:")) return line
+                const payload = line.slice(5).trimStart()
+                if (!payload || payload === "[DONE]") return line
+                try {
+                    const parsed = JSON.parse(payload)
+                    const sanitized = sanitizeJsonValue(parsed)
+                    const serialized = JSON.stringify(sanitized)
+                    if (serialized === payload) return line
+                    changed = true
+                    return `data: ${serialized}`
+                } catch {
+                    return line
+                }
+            })
+            .join("\n")
+        return changed ? next : body
+    }
+
+    try {
+        await ctx.session.hook("http.response", async (event) => {
+            try {
+                const contentType = event.response.headers.get("content-type") || ""
+                const isSse = contentType.includes("event-stream")
+                const isJson = contentType.includes("json")
+                if (!isSse && !isJson) return
+                const body = await event.response.clone().text()
+                if (!body) return
+                const next = isSse
+                    ? sanitizeSseBody(body)
+                    : (() => {
+                          const parsed = JSON.parse(body)
+                          const sanitized = sanitizeJsonValue(parsed)
+                          return JSON.stringify(sanitized)
+                      })()
+                if (next === body) return
+                event.response = new Response(next, {
+                    status: event.response.status,
+                    statusText: event.response.statusText,
+                    headers: event.response.headers,
+                })
+            } catch (error) {
+                logger.debug("DCP V2 response sanitization skipped", {
+                    error: error instanceof Error ? error.message : String(error),
+                })
+            }
+        })
+    } catch (error) {
+        logger.warn(
+            "DCP V2 http.response hook unavailable; continuing without transport sanitization",
+            {
+                error: error instanceof Error ? error.message : String(error),
+            },
+        )
+    }
+
+    try {
+        await ctx.rpc.register(rpc, {
+            status: async () => ({ enabled: config.commands.enabled }),
+            snapshot: ({ sessionID }) =>
+                serial(sessionID, async () => {
+                    const { state, messages } = await load(sessionID)
+                    syncCompressionBlocks(state, logger, messages)
+                    return {
+                        manualMode: !!state.manualMode,
+                        canCompress:
+                            state.compressPermission !== "deny" &&
+                            (!state.isSubAgent || config.experimental.allowSubAgents),
+                        context: analyzeContextTokens(state, messages),
+                        stats: await buildStatsReport(state, logger),
+                    }
+                }),
+            manual: ({ sessionID, enabled }) =>
+                serial(sessionID, async () => {
+                    const { state } = await load(sessionID)
+                    state.manualMode = enabled ? "active" : false
+                    await saveSessionState(state, logger)
+                    return {}
+                }),
+        })
+    } catch (error) {
+        logger.warn("DCP RPC registration unavailable; continuing without RPC", {
+            error: error instanceof Error ? error.message : String(error),
+        })
+    }
     logger.info("DCP V2 initialized")
     return () => {
         sessions.clear()

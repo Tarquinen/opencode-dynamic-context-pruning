@@ -91,7 +91,7 @@ function buildMessage(id: string, role: "user" | "assistant", text: string): Wit
 
 test("system prompt handler caches full model context for percentage thresholds", async () => {
     const state = createSessionState()
-    const handler = createSystemPromptHandler(state, new Logger(false), buildConfig("deny"), {
+    const handler = createSystemPromptHandler(() => state, new Logger(false), buildConfig("deny"), {
         reload() {},
         getRuntimePrompts() {
             return {} as any
@@ -130,7 +130,7 @@ function buildPromptStore() {
 test("system prompt handler injects nudges for main session with bundled internal prompts", async () => {
     const state = createSessionState()
     const handler = createSystemPromptHandler(
-        state,
+        () => state,
         new Logger(false),
         buildConfig("allow"),
         buildPromptStore(),
@@ -156,7 +156,7 @@ test("system prompt handler injects nudges for main session with bundled interna
 test("system prompt handler skips injection for internal agent calls", async () => {
     const state = createSessionState()
     const handler = createSystemPromptHandler(
-        state,
+        () => state,
         new Logger(false),
         buildConfig("allow"),
         buildPromptStore(),
@@ -183,7 +183,7 @@ test("chat message transform strips hallucinated tags even when compress is deni
     const config = buildConfig("deny")
     const handler = createChatMessageTransformHandler(
         { session: { get: async () => ({}) } } as any,
-        state,
+        () => state,
         logger,
         config,
         {
@@ -210,7 +210,7 @@ test("chat message transform drops messages without info instead of crashing", a
     const config = buildConfig("deny")
     const handler = createChatMessageTransformHandler(
         { session: { get: async () => ({}) } } as any,
-        state,
+        () => state,
         logger,
         config,
         {
@@ -254,7 +254,7 @@ test("command execute exits after effective permission resolves to deny", async 
                 },
             },
         } as any,
-        createSessionState(),
+        () => createSessionState(),
         new Logger(false),
         buildConfig("deny"),
         "/tmp",
@@ -279,7 +279,7 @@ test("text complete strips hallucinated metadata tags", async () => {
 test("event hook attaches durations to matching blocks by message and call id", async () => {
     const state = createSessionState()
     state.sessionId = "session-1"
-    const handler = createEventHandler(state, new Logger(false))
+    const handler = createEventHandler(() => state, new Logger(false))
     const originalNow = Date.now
     Date.now = () => 100
 
@@ -472,7 +472,7 @@ test("event hook attaches durations to matching blocks by message and call id", 
 test("event hook falls back to completed runtime when running duration missing", async () => {
     const state = createSessionState()
     state.sessionId = "session-1"
-    const handler = createEventHandler(state, new Logger(false))
+    const handler = createEventHandler(() => state, new Logger(false))
 
     state.prune.messages.blocksById.set(1, {
         blockId: 1,
@@ -563,7 +563,7 @@ test("event hook queues duration updates until the matching session is loaded", 
 
     const liveState = createSessionState()
     liveState.sessionId = otherSessionId
-    const handler = createEventHandler(liveState, logger)
+    const handler = createEventHandler(() => liveState, logger)
 
     await handler({
         event: {
@@ -643,7 +643,7 @@ test("event hook queues duration updates until the matching session is loaded", 
 test("event hook keeps same call id distinct across message ids", async () => {
     const state = createSessionState()
     state.sessionId = "session-1"
-    const handler = createEventHandler(state, new Logger(false))
+    const handler = createEventHandler(() => state, new Logger(false))
 
     state.prune.messages.blocksById.set(1, {
         blockId: 1,

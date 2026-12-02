@@ -47,14 +47,29 @@ test("compaction replays existing nudges without changing the cached prefix or a
     ] as WithParts[]
     const primary = structuredClone(raw)
     injectCompressNudges(state, config, logger, primary, prompts)
-    assert.match(JSON.stringify(primary), /NUDGE_KEEP/)
+    assert.match(state.systemPromptNudge ?? "", /NUDGE_KEEP/)
+    assert.doesNotMatch(JSON.stringify(primary), /NUDGE_KEEP/)
     const anchors = structuredClone(state.nudges)
     const compact = structuredClone([
         ...raw,
         { ...user, info: { ...user.info, id: "msg_later" } },
     ]) as WithParts[]
     injectCompressNudges(state, config, logger, compact, prompts, undefined, false)
-    assert.deepEqual(compact.slice(0, raw.length), primary)
+    assert.deepEqual(compact.slice(0, raw.length), raw)
     assert.deepEqual(state.nudges, anchors)
-    assert.doesNotMatch(JSON.stringify(compact.at(-1)), /NUDGE_KEEP/)
+    assert.match(state.systemPromptNudge ?? "", /NUDGE_KEEP/)
+})
+
+test("compaction keeps lifetime savings while clearing the pending counter", async () => {
+    const { resetOnCompaction } = await import("../lib/state/utils")
+    const { createSessionState } = await import("../lib/state/state")
+
+    const state = createSessionState()
+    state.stats.pruneTokenCounter = 900
+    state.stats.totalPruneTokens = 91_500
+
+    resetOnCompaction(state)
+
+    assert.equal(state.stats.pruneTokenCounter, 0, "pending counter cleared")
+    assert.equal(state.stats.totalPruneTokens, 91_500, "lifetime savings must survive compaction")
 })

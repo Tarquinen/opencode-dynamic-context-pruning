@@ -32,7 +32,7 @@
         "dev": "opencode plugin dev",
         "sandbox": "node scripts/sandbox.mjs",
         "typecheck": "tsc --noEmit && npm run typecheck --workspace=tests/logger",
-        "test": "node --import tsx --test tests/*.test.ts && npm test --workspace=tests/logger",
+        "test": "node --import tsx --import ./tests/setup-env.ts --test tests/*.test.ts && npm test --workspace=tests/logger",
         "format": "prettier --write .",
         "format:check": "prettier --check .",
         "dcp": "tsx scripts/print.ts"
@@ -83,7 +83,10 @@
             "effect": "4.0.0-rc.112"
         },
         "esbuild": "0.28.1",
-        "zod": "4.6.7"
+        "zod": "4.6.7",
+        "cross-spawn": "7.1.2",
+        "tar": "8.0.5",
+        "ws": "8.23.1"
     },
     "files": [
         "dist/",

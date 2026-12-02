@@ -383,3 +383,130 @@ test("compress range mode rejects overlapping batched ranges", async () => {
 
     assert.equal(state.prune.messages.blocksById.size, 0)
 })
+
+test("compress range does not duplicate protected tool outputs when recompressing a block", async () => {
+    const sessionID = "ses_compress_range_dedupe_protected_tools"
+    const state = createSessionState("range")
+    const messages = [
+        {
+            info: {
+                id: "msg_user_1",
+                role: "user",
+                sessionID,
+                time: { created: 1 },
+                model: { providerID: "openai", modelID: "gpt-5" },
+            },
+            parts: [{ id: "prt_u1", type: "text", text: "Start task" }],
+        },
+        {
+            info: {
+                id: "msg_assistant_1",
+                role: "assistant",
+                sessionID,
+                time: { created: 2 },
+            },
+            parts: [
+                {
+                    id: "prt_t1",
+                    type: "tool",
+                    tool: "task",
+                    callID: "call_task_1",
+                    state: {
+                        status: "completed",
+                        input: { prompt: "Inspect codebase" },
+                        output: '<subagent sessionID="sub_1">Result alpha</subagent>',
+                    },
+                },
+            ],
+        },
+        {
+            info: {
+                id: "msg_user_2",
+                role: "user",
+                sessionID,
+                time: { created: 3 },
+                model: { providerID: "openai", modelID: "gpt-5" },
+            },
+            parts: [{ id: "prt_u2", type: "text", text: "Continue" }],
+        },
+    ] as any
+
+    const baseConfig = buildConfig()
+    const config = {
+        ...baseConfig,
+        compress: {
+            ...baseConfig.compress,
+            mode: "range" as const,
+            protectedTools: ["task"],
+            protectUserMessages: false,
+            protectTags: false,
+        },
+    }
+    const client = {
+        session: {
+            messages: async () => ({ data: messages }),
+        },
+    } as any
+
+    const tool = createCompressRangeTool({
+        client,
+        state,
+        logger: new Logger(false),
+        config,
+        prompts: {
+            reload() {},
+            getRuntimePrompts() {
+                return { compressRange: "", compressMessage: "" }
+            },
+        },
+    } as any)
+
+    await tool.execute(
+        {
+            topic: "First pass",
+            content: [
+                {
+                    startId: "m0001",
+                    endId: "m0002",
+                    summary: "Compressed initial task.",
+                },
+            ],
+        },
+        {
+            ask: async () => {},
+            metadata: () => {},
+            sessionID,
+            messageID: "msg-compress-1",
+        },
+    )
+
+    const block1 = state.prune.messages.blocksById.get(1)!
+    // Simulate recompression where message entry no longer lists activeBlockIds
+    // (e.g. after block consumption/state transition) while block1 summary is still carried forward.
+    const msgEntry = state.prune.messages.byMessageId.get("msg_assistant_1")!
+    msgEntry.activeBlockIds = []
+
+    await tool.execute(
+        {
+            topic: "Second pass",
+            content: [
+                {
+                    startId: "m0001",
+                    endId: "m0003",
+                    summary: "Summary incorporating (b1).",
+                },
+            ],
+        },
+        {
+            ask: async () => {},
+            metadata: () => {},
+            sessionID,
+            messageID: "msg-compress-2",
+        },
+    )
+
+    const block2 = state.prune.messages.blocksById.get(2)!
+    const occurrences = block2.summary.split("Result alpha").length - 1
+    assert.equal(occurrences, 1)
+    assert.ok(block1.summary.includes("Result alpha"))
+})

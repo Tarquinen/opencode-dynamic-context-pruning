@@ -1,3 +1,4 @@
+import { existsSync } from "node:fs"
 import { readFile, rm } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -40,11 +41,15 @@ export function startAutoUpdate(ctx: PluginInput, enabled: boolean): void {
 }
 
 export async function checkAutoUpdate(signal: AbortSignal): Promise<UpdateResult> {
+    if (process.env.DCP_DISABLE_AUTO_UPDATE === "1") return { updated: false }
+
     const packageDir = await findPackageDir(PACKAGE_NAME)
     if (!packageDir) return { updated: false }
+    if (isLocalInstall(packageDir)) return { updated: false }
 
     const pkg = await readPackageJson(join(packageDir, "package.json"))
     if (!pkg?.name || !pkg.version) return { updated: false }
+    if (!isOfficialPackage(pkg)) return { updated: false }
 
     const latest = await fetchLatestVersion(pkg.name, signal)
     if (!latest || !isVersionNewer(latest, pkg.version)) return { updated: false }
@@ -116,6 +121,28 @@ export function isAutoUpdatableSpec(spec: string) {
     if (/^(?:>=|>|<=|<)/.test(value)) return true
     if (/\s+(?:\|\||-|[<>=])\s+/.test(value)) return true
     return false
+}
+
+export function isLocalInstall(packageDir: string): boolean {
+    let dir = packageDir
+    for (;;) {
+        if (existsSync(join(dir, ".git"))) return true
+        const parent = dirname(dir)
+        if (parent === dir) return false
+        dir = parent
+    }
+}
+
+export function isOfficialPackage(pkg: PackageJson): boolean {
+    if (pkg.name !== PACKAGE_NAME) return false
+    const repo = (pkg as { repository?: { url?: string } | string }).repository
+    const url = typeof repo === "string" ? repo : repo?.url
+    if (typeof url !== "string") return true
+    const normalized = url.toLowerCase()
+    return (
+        normalized.includes("github.com/tarquinen/opencode-dynamic-context-pruning") ||
+        normalized.includes("github.com/tarquinen/opencode-dcp")
+    )
 }
 
 async function readPackageJson(path: string): Promise<PackageJson | undefined> {

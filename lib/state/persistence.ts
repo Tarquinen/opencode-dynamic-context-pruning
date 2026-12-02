@@ -8,6 +8,7 @@ import * as fs from "fs/promises"
 import { existsSync } from "fs"
 import { homedir } from "os"
 import { join } from "path"
+import { randomUUID } from "crypto"
 import type { CompressionBlock, PrunedMessageEntry, SessionState, SessionStats } from "./types"
 import type { Logger } from "../logger"
 import { serializePruneMessagesState } from "./utils"
@@ -50,14 +51,73 @@ const STORAGE_DIR = join(
     "dcp",
 )
 
+const FILE_MODE = 0o600
+const DIR_MODE = 0o700
+const writeQueues = new Map<string, Promise<void>>()
+
+function sanitizeSessionId(sessionId: string): string {
+    if (typeof sessionId !== "string" || sessionId.length === 0 || sessionId.length > 256) {
+        throw new Error("Invalid session id")
+    }
+    if (!/^[A-Za-z0-9_-]+$/.test(sessionId)) {
+        throw new Error("Invalid session id")
+    }
+    return sessionId
+}
+
 async function ensureStorageDir(): Promise<void> {
-    if (!existsSync(STORAGE_DIR)) {
-        await fs.mkdir(STORAGE_DIR, { recursive: true })
+    await fs.mkdir(STORAGE_DIR, { recursive: true, mode: DIR_MODE })
+    try {
+        await fs.chmod(STORAGE_DIR, DIR_MODE)
+    } catch {
+        // Best-effort on platforms/filesystems without chmod support.
     }
 }
 
 function getSessionFilePath(sessionId: string): string {
-    return join(STORAGE_DIR, `${sessionId}.json`)
+    return join(STORAGE_DIR, `${sanitizeSessionId(sessionId)}.json`)
+}
+
+async function atomicWriteFile(filePath: string, content: string): Promise<void> {
+    const tmpPath = `${filePath}.${process.pid}.${randomUUID()}.tmp`
+    const handle = await fs.open(tmpPath, "w", FILE_MODE)
+    try {
+        await handle.writeFile(content, "utf-8")
+        await handle.sync()
+    } finally {
+        await handle.close()
+    }
+    try {
+        await fs.chmod(tmpPath, FILE_MODE)
+    } catch {
+        // Best-effort.
+    }
+    await fs.rename(tmpPath, filePath)
+    try {
+        await fs.chmod(filePath, FILE_MODE)
+    } catch {
+        // Best-effort.
+    }
+}
+
+async function enqueueWrite(sessionId: string, op: () => Promise<void>): Promise<void> {
+    const key = sanitizeSessionId(sessionId)
+    const prev = writeQueues.get(key) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => {
+        release = resolve
+    })
+    const tail = prev.then(() => current)
+    writeQueues.set(key, tail)
+    try {
+        await prev.catch(() => undefined)
+        await op()
+    } finally {
+        release()
+        if (writeQueues.get(key) === tail) {
+            writeQueues.delete(key)
+        }
+    }
 }
 
 async function writePersistedSessionState(
@@ -66,10 +126,11 @@ async function writePersistedSessionState(
     logger: Logger,
 ): Promise<void> {
     await ensureStorageDir()
-
     const filePath = getSessionFilePath(sessionId)
-    const content = JSON.stringify(state, null, 2)
-    await fs.writeFile(filePath, content, "utf-8")
+    const content = JSON.stringify(state)
+    await enqueueWrite(sessionId, async () => {
+        await atomicWriteFile(filePath, content)
+    })
 
     logger.info("Saved session state to disk", {
         sessionId,
@@ -82,33 +143,34 @@ export async function saveSessionState(
     logger: Logger,
     sessionName?: string,
 ): Promise<void> {
+    if (!sessionState.sessionId) {
+        return
+    }
+
+    const state: PersistedSessionState = {
+        sessionName: sessionName,
+        manualMode: !!sessionState.manualMode,
+        prune: {
+            tools: Object.fromEntries(sessionState.prune.tools),
+            messages: serializePruneMessagesState(sessionState.prune.messages),
+        },
+        nudges: {
+            contextLimitAnchors: Array.from(sessionState.nudges.contextLimitAnchors),
+            turnNudgeAnchors: Array.from(sessionState.nudges.turnNudgeAnchors),
+            iterationNudgeAnchors: Array.from(sessionState.nudges.iterationNudgeAnchors),
+        },
+        stats: sessionState.stats,
+        lastUpdated: new Date().toISOString(),
+    }
+
     try {
-        if (!sessionState.sessionId) {
-            return
-        }
-
-        const state: PersistedSessionState = {
-            sessionName: sessionName,
-            manualMode: !!sessionState.manualMode,
-            prune: {
-                tools: Object.fromEntries(sessionState.prune.tools),
-                messages: serializePruneMessagesState(sessionState.prune.messages),
-            },
-            nudges: {
-                contextLimitAnchors: Array.from(sessionState.nudges.contextLimitAnchors),
-                turnNudgeAnchors: Array.from(sessionState.nudges.turnNudgeAnchors),
-                iterationNudgeAnchors: Array.from(sessionState.nudges.iterationNudgeAnchors),
-            },
-            stats: sessionState.stats,
-            lastUpdated: new Date().toISOString(),
-        }
-
         await writePersistedSessionState(sessionState.sessionId, state, logger)
     } catch (error: any) {
         logger.error("Failed to save session state", {
             sessionId: sessionState.sessionId,
             error: error?.message,
         })
+        throw error
     }
 }
 
@@ -250,6 +312,17 @@ export async function saveManualModeSetting(
     state.manualMode = manualMode
     state.lastUpdated = new Date().toISOString()
     await writePersistedSessionState(sessionId, state, logger)
+}
+
+export async function deleteSessionState(sessionId: string): Promise<void> {
+    const filePath = getSessionFilePath(sessionId)
+    try {
+        await fs.unlink(filePath)
+    } catch (error: any) {
+        if (error?.code !== "ENOENT") {
+            throw error
+        }
+    }
 }
 
 export interface AggregatedStats {

@@ -325,6 +325,8 @@ export class PromptStore {
     private readonly customPromptsEnabled: boolean
     private runtimePrompts: RuntimePrompts
     private readonly bundled: Record<EditablePromptField, string>
+    private readonly overrideMtimes = new Map<string, number>()
+    private defaultsSignature: string | null = null
 
     constructor(
         logger: Logger,
@@ -341,20 +343,41 @@ export class PromptStore {
         if (this.customPromptsEnabled) {
             this.ensureDefaultFiles()
         }
-        this.reload()
+        this.reload(true)
     }
 
     getRuntimePrompts(): RuntimePrompts {
         return { ...this.runtimePrompts }
     }
 
-    reload(): void {
-        const nextPrompts = createBundledRuntimePrompts(this.bundled)
-
+    reload(force = false): void {
         if (!this.customPromptsEnabled) {
-            this.runtimePrompts = nextPrompts
+            if (force || this.runtimePrompts.system === "") {
+                this.runtimePrompts = createBundledRuntimePrompts(this.bundled)
+            }
             return
         }
+
+        let changed = force
+        for (const definition of PROMPT_DEFINITIONS) {
+            for (const candidate of this.getOverrideCandidates(definition.fileName)) {
+                let mtime = -1
+                try {
+                    if (existsSync(candidate.path)) {
+                        mtime = statSync(candidate.path).mtimeMs
+                    }
+                } catch {
+                    mtime = -1
+                }
+                if (this.overrideMtimes.get(candidate.path) !== mtime) {
+                    changed = true
+                    this.overrideMtimes.set(candidate.path, mtime)
+                }
+            }
+        }
+        if (!changed) return
+
+        const nextPrompts = createBundledRuntimePrompts(this.bundled)
 
         for (const definition of PROMPT_DEFINITIONS) {
             const bundledSource = this.bundled[definition.runtimeField]
@@ -420,9 +443,15 @@ export class PromptStore {
     }
 
     private ensureDefaultFiles(): void {
+        if (existsSync(this.paths.defaultsDir)) {
+            return
+        }
+
         try {
             mkdirSync(this.paths.defaultsDir, { recursive: true })
-            mkdirSync(this.paths.globalOverridesDir, { recursive: true })
+            if (!existsSync(this.paths.globalOverridesDir)) {
+                mkdirSync(this.paths.globalOverridesDir, { recursive: true })
+            }
         } catch {
             this.logger.warn("Failed to initialize prompt directories", {
                 defaultsDir: this.paths.defaultsDir,

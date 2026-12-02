@@ -77,6 +77,7 @@ export function createCompressMessageTool(ctx: ToolContext): ReturnType<typeof t
             const preparedPlans: Array<{
                 plan: (typeof plans)[number]
                 summaryWithTools: string
+                protectedToolCallIds: string[]
             }> = []
 
             for (const plan of plans) {
@@ -88,7 +89,7 @@ export function createCompressMessageTool(ctx: ToolContext): ReturnType<typeof t
                     ctx.config.compress.protectTags,
                 )
 
-                const summaryWithTools = await appendProtectedTools(
+                const protectedToolsResult = await appendProtectedTools(
                     ctx.client,
                     ctx.state,
                     ctx.config.experimental.allowSubAgents,
@@ -101,13 +102,14 @@ export function createCompressMessageTool(ctx: ToolContext): ReturnType<typeof t
 
                 preparedPlans.push({
                     plan,
-                    summaryWithTools,
+                    summaryWithTools: protectedToolsResult.summary,
+                    protectedToolCallIds: protectedToolsResult.protectedToolCallIds,
                 })
             }
 
             const runId = allocateRunId(ctx.state)
 
-            for (const { plan, summaryWithTools } of preparedPlans) {
+            for (const { plan, summaryWithTools, protectedToolCallIds } of preparedPlans) {
                 const blockId = allocateBlockId(ctx.state)
                 const storedSummary = wrapCompressedSummary(
                     blockId,
@@ -134,6 +136,7 @@ export function createCompressMessageTool(ctx: ToolContext): ReturnType<typeof t
                     blockId,
                     storedSummary,
                     [],
+                    protectedToolCallIds,
                 )
 
                 notifications.push({

@@ -9,6 +9,13 @@ import { run } from "./process.mjs"
 import { commands } from "./api.mjs"
 import { authentication } from "./auth.mjs"
 
+import { existsSync, readdirSync, symlinkSync, mkdirSync as mkd } from "node:fs"
+const artifact = readdirSync("/artifacts")
+    .filter((name) => name.includes("opencode-dcp-") && name.endsWith(".tgz"))
+    .map((name) => `/artifacts/${name}`)
+    .sort()
+    .at(-1)
+if (!artifact || !existsSync(artifact)) throw new Error("Missing DCP artifact in /artifacts")
 await run("npm", [
     "install",
     "--prefix",
@@ -16,7 +23,7 @@ await run("npm", [
     "--omit=dev",
     "--ignore-scripts",
     "/artifacts/opencode-request-logger-0.1.0.tgz",
-    "/artifacts/tarquinen-opencode-dcp-3.1.15.tgz",
+    artifact,
 ])
 console.log(JSON.stringify(await authentication()))
 const logger = "/lab/plugins/node_modules/opencode-request-logger"
@@ -69,7 +76,7 @@ try {
                           },
                       }
                     : {
-                          plugin: [dcp, logger],
+                          plugin: [logger, dcp],
                           autoupdate: false,
                           model: "lab/gpt-5.4",
                           small_model: "lab/gpt-5.4",
@@ -87,6 +94,16 @@ try {
             await writeFile(join(config, "opencode.json"), JSON.stringify(settings))
             if (version === "v1") {
                 await writeFile(join(config, "tui.json"), JSON.stringify({ plugin: [dcp] }))
+                // Preinstall provider to avoid runtime npm install hang in isolated lab.
+                const nm = join(config, "node_modules")
+                mkd(nm, { recursive: true })
+                for (const entry of readdirSync("/opt/v1/node_modules")) {
+                    const target = join(nm, entry)
+                    if (existsSync(target)) continue
+                    try {
+                        symlinkSync(join("/opt/v1/node_modules", entry), target)
+                    } catch {}
+                }
             }
             await writeFile(
                 join(config, "dcp.json"),

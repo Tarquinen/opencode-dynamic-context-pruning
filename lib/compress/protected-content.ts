@@ -103,6 +103,28 @@ export function extractProtectedPromptInfo(text: string): string[] {
     return protectedTexts
 }
 
+const PROTECTED_TOOLS_HEADING =
+    "\n\nThe following protected tools were used in this conversation as well:"
+
+function stripRepeatedProtectedHeadings(summary: string): string {
+    if (!summary.includes(PROTECTED_TOOLS_HEADING)) return summary
+    return summary.split(PROTECTED_TOOLS_HEADING).join("")
+}
+
+function collectConsumedProtectedCallIds(
+    state: SessionState,
+    consumedBlockIds: number[],
+): Set<string> {
+    const ids = new Set<string>()
+    for (const blockId of consumedBlockIds) {
+        const block = state.prune.messages.blocksById.get(blockId)
+        for (const callId of block?.protectedToolCallIds ?? []) {
+            if (callId) ids.add(callId)
+        }
+    }
+    return ids
+}
+
 export async function appendProtectedTools(
     client: any,
     state: SessionState,
@@ -112,8 +134,11 @@ export async function appendProtectedTools(
     searchContext: SearchContext,
     protectedTools: string[],
     protectedFilePatterns: string[] = [],
-): Promise<string> {
+    consumedBlockIds: number[] = [],
+): Promise<{ summary: string; protectedToolCallIds: string[] }> {
+    const alreadyIncluded = collectConsumedProtectedCallIds(state, consumedBlockIds)
     const protectedOutputs: string[] = []
+    const includedCallIds = new Set<string>(alreadyIncluded)
 
     for (const messageId of selection.messageIds) {
         const existingCompressionEntry = state.prune.messages.byMessageId.get(messageId)
@@ -126,78 +151,83 @@ export async function appendProtectedTools(
 
         const parts = Array.isArray(message.parts) ? message.parts : []
         for (const part of parts) {
-            if (part.type === "tool" && part.callID) {
-                if (
-                    isToolProtected(
-                        part.tool,
-                        part.state.input,
-                        protectedTools,
-                        protectedFilePatterns,
-                        "metadata" in part.state ? part.state.metadata : undefined,
-                    )
-                ) {
-                    const title = `Tool: ${part.tool}`
-                    let output = ""
+            if (part.type !== "tool" || !part.callID) continue
+            if (includedCallIds.has(part.callID)) continue
+            if (
+                !isToolProtected(
+                    part.tool,
+                    part.state.input,
+                    protectedTools,
+                    protectedFilePatterns,
+                    "metadata" in part.state ? part.state.metadata : undefined,
+                )
+            ) {
+                continue
+            }
 
-                    if (part.state?.status === "completed" && part.state?.output) {
-                        output =
-                            typeof part.state.output === "string"
-                                ? part.state.output
-                                : JSON.stringify(part.state.output)
+            const title = `Tool: ${part.tool}`
+            let output = ""
+
+            if (part.state?.status === "completed" && part.state?.output) {
+                output =
+                    typeof part.state.output === "string"
+                        ? part.state.output
+                        : JSON.stringify(part.state.output)
+            }
+
+            if (
+                allowSubAgents &&
+                (part.tool === "task" || part.tool === "subagent") &&
+                part.state?.status === "completed" &&
+                typeof part.state?.output === "string"
+            ) {
+                const cachedSubAgentResult = state.subAgentResultCache.get(part.callID)
+
+                if (cachedSubAgentResult !== undefined) {
+                    if (cachedSubAgentResult) {
+                        output = mergeSubagentResult(part.state.output, cachedSubAgentResult)
                     }
+                } else {
+                    const subAgentSessionId = getSubAgentId(part)
+                    if (subAgentSessionId) {
+                        let subAgentResultText = ""
+                        try {
+                            const subAgentMessages = await fetchSessionMessages(
+                                client,
+                                subAgentSessionId,
+                            )
+                            subAgentResultText = buildSubagentResultText(subAgentMessages)
+                        } catch {
+                            subAgentResultText = ""
+                        }
 
-                    if (
-                        allowSubAgents &&
-                        (part.tool === "task" || part.tool === "subagent") &&
-                        part.state?.status === "completed" &&
-                        typeof part.state?.output === "string"
-                    ) {
-                        const cachedSubAgentResult = state.subAgentResultCache.get(part.callID)
-
-                        if (cachedSubAgentResult !== undefined) {
-                            if (cachedSubAgentResult) {
-                                output = mergeSubagentResult(
-                                    part.state.output,
-                                    cachedSubAgentResult,
-                                )
-                            }
-                        } else {
-                            const subAgentSessionId = getSubAgentId(part)
-                            if (subAgentSessionId) {
-                                let subAgentResultText = ""
-                                try {
-                                    const subAgentMessages = await fetchSessionMessages(
-                                        client,
-                                        subAgentSessionId,
-                                    )
-                                    subAgentResultText = buildSubagentResultText(subAgentMessages)
-                                } catch {
-                                    subAgentResultText = ""
-                                }
-
-                                if (subAgentResultText) {
-                                    state.subAgentResultCache.set(part.callID, subAgentResultText)
-                                    output = mergeSubagentResult(
-                                        part.state.output,
-                                        subAgentResultText,
-                                    )
-                                }
-                            }
+                        if (subAgentResultText) {
+                            state.subAgentResultCache.set(part.callID, subAgentResultText)
+                            output = mergeSubagentResult(part.state.output, subAgentResultText)
                         }
                     }
+                }
+            }
 
-                    if (output) {
-                        protectedOutputs.push(`\n### ${title}\n${output}`)
-                    }
+            if (output) {
+                const entry = `\n### ${title}\n${output}`
+                if (!summary.includes(entry)) {
+                    includedCallIds.add(part.callID)
+                    protectedOutputs.push(entry)
                 }
             }
         }
     }
 
+    const cleanedSummary = stripRepeatedProtectedHeadings(summary)
+    const lineage = [...includedCallIds]
+
     if (protectedOutputs.length === 0) {
-        return summary
+        return { summary: cleanedSummary, protectedToolCallIds: lineage }
     }
 
-    const heading = "\n\nThe following protected tools were used in this conversation as well:"
-    return summary + heading + protectedOutputs.join("")
+    return {
+        summary: cleanedSummary + PROTECTED_TOOLS_HEADING + protectedOutputs.join(""),
+        protectedToolCallIds: lineage,
+    }
 }

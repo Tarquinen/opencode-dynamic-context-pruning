@@ -120,19 +120,28 @@ export async function sendUnifiedNotification(
         toastMessage =
             config.pruneNotification === "minimal" ? toastMessage : truncateToastBody(toastMessage)
 
-        await client.tui.showToast({
-            body: {
-                title: "DCP: Compress Notification",
-                message: toastMessage,
-                variant: "info",
-                duration: 5000,
-            },
-        })
-        return true
+        try {
+            await client.tui.showToast({
+                body: {
+                    title: "DCP: Compress Notification",
+                    message: toastMessage,
+                    variant: "info",
+                    duration: 5000,
+                },
+            })
+            return true
+        } catch (error: any) {
+            logger.debug("Toast notification failed", { error: error.message })
+        }
     }
 
-    await sendIgnoredMessage(client, sessionId, message, params, logger)
-    return true
+    try {
+        await sendIgnoredMessage(client, sessionId, message, params, logger)
+        return true
+    } catch (error: any) {
+        logger.debug("Chat notification failed", { error: error.message })
+        return false
+    }
 }
 
 function buildCompressionSummary(
@@ -290,19 +299,28 @@ export async function sendCompressNotification(
         toastMessage =
             config.pruneNotification === "minimal" ? toastMessage : truncateToastBody(toastMessage)
 
-        await client.tui.showToast({
-            body: {
-                title: "DCP: Compress Notification",
-                message: toastMessage,
-                variant: "info",
-                duration: 5000,
-            },
-        })
-        return true
+        try {
+            await client.tui.showToast({
+                body: {
+                    title: "DCP: Compress Notification",
+                    message: toastMessage,
+                    variant: "info",
+                    duration: 5000,
+                },
+            })
+            return true
+        } catch (error: any) {
+            logger.debug("Toast notification failed", { error: error.message })
+        }
     }
 
-    await sendIgnoredMessage(client, sessionId, message, params, logger)
-    return true
+    try {
+        await sendIgnoredMessage(client, sessionId, message, params, logger)
+        return true
+    } catch (error: any) {
+        logger.debug("Chat notification failed", { error: error.message })
+        return false
+    }
 }
 
 export async function sendIgnoredMessage(

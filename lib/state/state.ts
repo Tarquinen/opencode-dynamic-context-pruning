@@ -15,6 +15,27 @@ import {
 import { getLastUserMessage } from "../messages/query"
 import type { IdFormat } from "../message-ids"
 
+const initLocks = new Map<string, Promise<void>>()
+
+async function withSessionInitLock<T>(sessionId: string, fn: () => Promise<T>): Promise<T> {
+    const prev = initLocks.get(sessionId) ?? Promise.resolve()
+    let release!: () => void
+    const current = new Promise<void>((resolve) => {
+        release = resolve
+    })
+    const tail = prev.then(() => current)
+    initLocks.set(sessionId, tail)
+    await prev.catch(() => undefined)
+    try {
+        return await fn()
+    } finally {
+        release()
+        if (initLocks.get(sessionId) === tail) {
+            initLocks.delete(sessionId)
+        }
+    }
+}
+
 export const checkSession = async (
     client: any,
     state: SessionState,
@@ -101,6 +122,7 @@ export function createSessionState(idFormat: IdFormat = "xml"): SessionState {
         currentTurn: 0,
         modelContextLimit: undefined,
         systemPromptTokens: undefined,
+        systemPromptNudge: null,
     }
 }
 
@@ -135,6 +157,7 @@ export function resetSessionState(state: SessionState): void {
     state.currentTurn = 0
     state.modelContextLimit = undefined
     state.systemPromptTokens = undefined
+    state.systemPromptNudge = null
 }
 
 export async function ensureSessionInitialized(
@@ -149,49 +172,59 @@ export async function ensureSessionInitialized(
         return
     }
 
-    // logger.info("session ID = " + sessionId)
-    // logger.info("Initializing session state", { sessionId: sessionId })
+    await withSessionInitLock(sessionId, async () => {
+        if (state.sessionId === sessionId) {
+            return
+        }
 
-    resetSessionState(state)
-    state.manualMode = manualModeEnabled ? "active" : false
-    state.sessionId = sessionId
+        resetSessionState(state)
+        state.manualMode = manualModeEnabled ? "active" : false
+        state.sessionId = sessionId
 
-    const isSubAgent = await isSubAgentSession(client, sessionId)
-    state.isSubAgent = isSubAgent
-    // logger.info("isSubAgent = " + isSubAgent)
+        const isSubAgent = await isSubAgentSession(client, sessionId)
+        if (state.sessionId !== sessionId) {
+            return
+        }
+        state.isSubAgent = isSubAgent
 
-    state.lastCompaction = findLastCompactionTimestamp(messages)
-    state.currentTurn = countTurns(state, messages)
-    state.nudges.turnNudgeAnchors = collectTurnNudgeAnchors(messages)
+        state.lastCompaction = findLastCompactionTimestamp(messages)
+        state.currentTurn = countTurns(state, messages)
+        state.nudges.turnNudgeAnchors = collectTurnNudgeAnchors(messages)
 
-    const persisted = await loadSessionState(sessionId, logger)
-    if (persisted === null) {
-        return
-    }
+        const persisted = await loadSessionState(sessionId, logger)
+        if (state.sessionId !== sessionId) {
+            return
+        }
+        if (persisted === null) {
+            return
+        }
 
-    if (typeof persisted.manualMode === "boolean") {
-        state.manualMode = persisted.manualMode ? "active" : false
-    }
+        if (typeof persisted.manualMode === "boolean") {
+            state.manualMode = persisted.manualMode ? "active" : false
+        }
 
-    state.prune.tools = loadPruneMap(persisted.prune.tools)
-    state.prune.messages = loadPruneMessagesState(persisted.prune.messages)
-    state.nudges.contextLimitAnchors = new Set<string>(persisted.nudges.contextLimitAnchors || [])
-    state.nudges.turnNudgeAnchors = new Set<string>([
-        ...state.nudges.turnNudgeAnchors,
-        ...(persisted.nudges.turnNudgeAnchors || []),
-    ])
-    state.nudges.iterationNudgeAnchors = new Set<string>(
-        persisted.nudges.iterationNudgeAnchors || [],
-    )
-    state.stats = {
-        pruneTokenCounter: persisted.stats?.pruneTokenCounter || 0,
-        totalPruneTokens: persisted.stats?.totalPruneTokens || 0,
-    }
+        state.prune.tools = loadPruneMap(persisted.prune.tools)
+        state.prune.messages = loadPruneMessagesState(persisted.prune.messages)
+        state.nudges.contextLimitAnchors = new Set<string>(
+            persisted.nudges.contextLimitAnchors || [],
+        )
+        state.nudges.turnNudgeAnchors = new Set<string>([
+            ...state.nudges.turnNudgeAnchors,
+            ...(persisted.nudges.turnNudgeAnchors || []),
+        ])
+        state.nudges.iterationNudgeAnchors = new Set<string>(
+            persisted.nudges.iterationNudgeAnchors || [],
+        )
+        state.stats = {
+            pruneTokenCounter: persisted.stats?.pruneTokenCounter || 0,
+            totalPruneTokens: persisted.stats?.totalPruneTokens || 0,
+        }
 
-    const applied = applyPendingCompressionDurations(state)
-    if (applied > 0) {
-        await saveSessionState(state, logger)
-    }
+        const applied = applyPendingCompressionDurations(state)
+        if (applied > 0 && state.sessionId === sessionId) {
+            await saveSessionState(state, logger)
+        }
+    })
 }
 
 export async function refreshManualMode(

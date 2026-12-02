@@ -36,8 +36,16 @@ import {
 } from "./commands"
 import { type HostPermissionSnapshot } from "./host-permissions"
 import { compressPermission, syncCompressPermissionState } from "./compress-permission"
-import { checkSession, ensureSessionInitialized, saveSessionState, syncToolCache } from "./state"
+import {
+    checkSession,
+    deleteSessionState,
+    ensureSessionInitialized,
+    saveSessionState,
+    syncToolCache,
+} from "./state"
 import { cacheSystemPromptTokens } from "./ui/utils"
+import { getModelInfo } from "./messages/inject/utils"
+import { getLastUserMessage } from "./messages/query"
 
 const INTERNAL_AGENT_SIGNATURES = [
     "You are a title generator",
@@ -56,7 +64,7 @@ function isInternalAgentCall(systemPrompts: string[]): boolean {
 }
 
 export function createSystemPromptHandler(
-    state: SessionState,
+    getState: (sessionId?: string) => SessionState,
     logger: Logger,
     config: PluginConfig,
     prompts: PromptStore,
@@ -65,6 +73,7 @@ export function createSystemPromptHandler(
         input: { sessionID?: string; model: { limit: { context: number } } },
         output: { system: string[] },
     ) => {
+        const state = getState(input.sessionID)
         if (input.model?.limit?.context) {
             state.modelContextLimit = input.model.limit.context
             logger.debug("Cached model context limit", { limit: state.modelContextLimit })
@@ -85,17 +94,21 @@ export function createSystemPromptHandler(
                 : config.compress.permission
 
         if (effectivePermission === "deny") {
+            state.systemPromptNudge = null
             return
         }
 
         prompts.reload()
         const runtimePrompts = prompts.getRuntimePrompts()
-        const newPrompt = renderSystemPrompt(
+        let newPrompt = renderSystemPrompt(
             runtimePrompts,
             buildProtectedToolsExtension(config.compress.protectedTools),
             !!state.manualMode,
             state.isSubAgent && config.experimental.allowSubAgents,
         )
+        if (state.systemPromptNudge) {
+            newPrompt += "\n\n" + state.systemPromptNudge
+        }
         if (output.system.length > 0) {
             output.system[output.system.length - 1] += "\n\n" + newPrompt
         } else {
@@ -104,9 +117,30 @@ export function createSystemPromptHandler(
     }
 }
 
+// Messages are transformed before the system prompt hook reports the model limit,
+// so the first request of a fresh process would otherwise see no limit and nudge.
+async function lookupModelContextLimit(
+    client: any,
+    messages: WithParts[],
+): Promise<number | undefined> {
+    const { providerId, modelId } = getModelInfo(messages)
+    if (!providerId || !modelId) return undefined
+    try {
+        if (typeof client?.config?.providers !== "function") return undefined
+        const response = await Promise.race([
+            client.config.providers(),
+            new Promise<undefined>((resolve) => setTimeout(() => resolve(undefined), 2000)),
+        ])
+        const provider = response?.data?.providers?.find((p: any) => p.id === providerId)
+        return provider?.models?.[modelId]?.limit?.context || undefined
+    } catch {
+        return undefined
+    }
+}
+
 export function createChatMessageTransformHandler(
     client: any,
-    state: SessionState,
+    getState: (sessionId?: string) => SessionState,
     logger: Logger,
     config: PluginConfig,
     prompts: PromptStore,
@@ -114,7 +148,20 @@ export function createChatMessageTransformHandler(
 ) {
     return async (input: {}, output: { messages: WithParts[] }) => {
         const receivedMessages = Array.isArray(output.messages) ? output.messages.length : 0
-        const messages = filterMessagesInPlace(output.messages)
+        const messages = filterMessagesInPlace(output.messages).map((message) => ({
+            ...message,
+            info: { ...(message.info as any) },
+            parts: message.parts.map((part: any) => {
+                if (part?.type === "tool") {
+                    return {
+                        ...part,
+                        state: part.state ? { ...part.state } : part.state,
+                    }
+                }
+                return { ...part }
+            }),
+        }))
+        output.messages = messages
         if (messages.length !== receivedMessages) {
             logger.warn("Skipping messages with unexpected shape during chat transform", {
                 received: receivedMessages,
@@ -122,7 +169,14 @@ export function createChatMessageTransformHandler(
             })
         }
 
+        const lastUser = getLastUserMessage(messages)
+        const sessionId = (lastUser?.info as any)?.sessionID as string | undefined
+        const state = getState(sessionId)
         await checkSession(client, state, logger, output.messages, config.manualMode.enabled)
+
+        if (state.modelContextLimit === undefined) {
+            state.modelContextLimit = await lookupModelContextLimit(client, output.messages)
+        }
 
         syncCompressPermissionState(state, config, hostPermissions, output.messages)
 
@@ -132,11 +186,11 @@ export function createChatMessageTransformHandler(
 
         stripHallucinations(output.messages)
         cacheSystemPromptTokens(state, output.messages)
-        assignMessageRefs(state, output.messages)
         syncCompressionBlocks(state, logger, output.messages)
         syncToolCache(state, config, logger, output.messages)
         buildToolIdList(state, output.messages)
         prune(state, logger, config, output.messages)
+        assignMessageRefs(state, output.messages)
         await injectExtendedSubAgentResults(
             client,
             state,
@@ -166,7 +220,7 @@ export function createChatMessageTransformHandler(
 
 export function createCommandExecuteHandler(
     client: any,
-    state: SessionState,
+    getState: (sessionId?: string) => SessionState,
     logger: Logger,
     config: PluginConfig,
     workingDirectory: string,
@@ -181,6 +235,7 @@ export function createCommandExecuteHandler(
         }
 
         if (input.command === "dcp" || input.command === "dcp-compress") {
+            const state = getState(input.sessionID)
             const messagesResponse = await client.session.messages({
                 path: { id: input.sessionID },
             })
@@ -298,7 +353,17 @@ export function createTextCompleteHandler() {
     }
 }
 
-export function createEventHandler(state: SessionState, logger: Logger) {
+export interface SessionLifecycleHooks {
+    // Drops the in-memory state for a deleted session so long-lived processes do
+    // not retain summaries and blocks forever.
+    onSessionDeleted?: (sessionId: string) => void
+}
+
+export function createEventHandler(
+    getState: (sessionId?: string) => SessionState,
+    logger: Logger,
+    lifecycle: SessionLifecycleHooks = {},
+) {
     return async (input: { event: any }) => {
         const eventTime =
             typeof input.event?.time === "number" && Number.isFinite(input.event.time)
@@ -308,6 +373,15 @@ export function createEventHandler(state: SessionState, logger: Logger) {
                   ? input.event.properties.time
                   : undefined
 
+        if (input.event.type === "session.deleted") {
+            const sessionId = input.event.properties?.info?.id
+            if (typeof sessionId === "string" && sessionId.length > 0) {
+                lifecycle.onSessionDeleted?.(sessionId)
+                await deleteSessionState(sessionId).catch(() => {})
+            }
+            return
+        }
+
         if (input.event.type !== "message.part.updated") {
             return
         }
@@ -316,6 +390,8 @@ export function createEventHandler(state: SessionState, logger: Logger) {
         if (part?.type !== "tool" || part.tool !== "compress") {
             return
         }
+
+        const state = getState(typeof part.sessionID === "string" ? part.sessionID : undefined)
 
         if (part.state.status === "pending") {
             if (typeof part.callID !== "string" || typeof part.messageID !== "string") {

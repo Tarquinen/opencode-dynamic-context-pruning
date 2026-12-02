@@ -8,7 +8,31 @@ const getAnthropicTokenizer = (_anthropicTokenizer.getTokenizer ??
 // The package's countTokens() builds a new tokenizer on every call, which is slow.
 // Build one once and reuse it, encoding the same way countTokens() does.
 let anthropicTokenizer: ReturnType<typeof getAnthropicTokenizer> | undefined
+const MAX_TOKENIZER_CHARS = 50_000
+const MAX_REPEAT_RUN = 4_096
+
+function hasPathologicalRepeat(text: string): boolean {
+    if (text.length < MAX_REPEAT_RUN) return false
+    let run = 1
+    for (let i = 1; i < text.length; i++) {
+        if (text[i] === text[i - 1]) {
+            run++
+            if (run >= MAX_REPEAT_RUN) return true
+        } else {
+            run = 1
+        }
+    }
+    return false
+}
+
+function fallbackTokenCount(text: string): number {
+    return Math.ceil(text.length / 4)
+}
+
 function anthropicCountTokens(text: string): number {
+    if (text.length > MAX_TOKENIZER_CHARS || hasPathologicalRepeat(text)) {
+        return fallbackTokenCount(text)
+    }
     if (!anthropicTokenizer) {
         anthropicTokenizer = getAnthropicTokenizer()
     }
@@ -41,7 +65,18 @@ export function getCurrentTokenUsage(state: SessionState, messages: WithParts[])
         const reasoning = assistantInfo.tokens?.reasoning || 0
         const cacheRead = assistantInfo.tokens?.cache?.read || 0
         const cacheWrite = assistantInfo.tokens?.cache?.write || 0
-        return input + output + reasoning + cacheRead + cacheWrite
+        let total = input + output + reasoning + cacheRead + cacheWrite
+
+        // Account for context growth since the last counted assistant message (#582).
+        for (let j = i + 1; j < messages.length; j++) {
+            const tail = messages[j]
+            if (state.lastCompaction > 0 && tail.info.time.created < state.lastCompaction) {
+                continue
+            }
+            total += countAllMessageTokens(tail)
+        }
+
+        return total
     }
 
     return 0
@@ -81,7 +116,7 @@ export function countTokens(text: string): number {
     try {
         return anthropicCountTokens(text)
     } catch {
-        return Math.round(text.length / 4)
+        return fallbackTokenCount(text)
     }
 }
 

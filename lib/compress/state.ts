@@ -71,6 +71,7 @@ export function applyCompressionState(
     blockId: number,
     summary: string,
     consumedBlockIds: number[],
+    protectedToolCallIds: string[] = [],
 ): AppliedCompressionResult {
     const messagesState = state.prune.messages
     const consumed = [...new Set(consumedBlockIds.filter((id) => Number.isInteger(id) && id > 0))]
@@ -112,6 +113,17 @@ export function applyCompressionState(
         }
     }
 
+    const protectedLineage = new Set<string>()
+    for (const consumedBlockId of consumed) {
+        const consumedBlock = messagesState.blocksById.get(consumedBlockId)
+        for (const callId of consumedBlock?.protectedToolCallIds ?? []) {
+            if (callId) protectedLineage.add(callId)
+        }
+    }
+    for (const callId of protectedToolCallIds) {
+        if (callId) protectedLineage.add(callId)
+    }
+
     const createdAt = Date.now()
     const block: CompressionBlock = {
         blockId,
@@ -136,6 +148,7 @@ export function applyCompressionState(
         directToolIds: [],
         effectiveMessageIds: [...effectiveMessageIds],
         effectiveToolIds: [...effectiveToolIds],
+        protectedToolCallIds: [...protectedLineage],
         createdAt,
         summary,
     }
