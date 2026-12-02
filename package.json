@@ -82,7 +82,9 @@
         "@opencode-ai/plugin": {
             "effect": "4.0.0-rc.112"
         },
+        "cross-spawn": "7.1.2",
         "esbuild": "0.28.1",
+        "tar": "8.1.0",
         "zod": "4.6.7"
     },
     "files": [
