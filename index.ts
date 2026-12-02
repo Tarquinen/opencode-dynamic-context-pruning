@@ -21,7 +21,7 @@ import { registerV1Commands } from "./lib/commands/register"
 import { configureClientAuth, isSecureMode } from "./lib/auth"
 import { startAutoUpdate } from "./lib/update"
 import { setup } from "./lib/v2"
-import { installV1WireTransform } from "./lib/v1-wire"
+import { installV1WireTransform, uninstallV1WireTransform } from "./lib/v1-wire"
 
 const server: Plugin = (async (ctx) => {
     const config = getConfig(ctx)
@@ -42,6 +42,14 @@ const server: Plugin = (async (ctx) => {
         }
         activeSessionId = id
         return sessionState
+    }
+    // Deleted sessions must not keep their blocks/summaries alive in a
+    // long-lived process. A later getState for the same id starts fresh.
+    const forgetSession = (sessionId: string): void => {
+        states.delete(sessionId)
+        if (activeSessionId === sessionId) {
+            activeSessionId = null
+        }
     }
     const state = new Proxy({} as SessionState, {
         get(_target, prop) {
@@ -103,7 +111,7 @@ const server: Plugin = (async (ctx) => {
             ctx.directory,
             hostPermissions,
         ),
-        event: createEventHandler(getState, logger),
+        event: createEventHandler(getState, logger, { onSessionDeleted: forgetSession }),
         tool: {
             ...(config.compress.permission !== "deny" && {
                 compress:
@@ -150,6 +158,9 @@ const server: Plugin = (async (ctx) => {
                     agent?.permission,
                 ]),
             )
+        },
+        dispose: async () => {
+            uninstallV1WireTransform()
         },
     }
 }) satisfies Plugin

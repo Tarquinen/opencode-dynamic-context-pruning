@@ -59,3 +59,17 @@ test("compaction replays existing nudges without changing the cached prefix or a
     assert.deepEqual(state.nudges, anchors)
     assert.match(state.systemPromptNudge ?? "", /NUDGE_KEEP/)
 })
+
+test("compaction keeps lifetime savings while clearing the pending counter", async () => {
+    const { resetOnCompaction } = await import("../lib/state/utils")
+    const { createSessionState } = await import("../lib/state/state")
+
+    const state = createSessionState()
+    state.stats.pruneTokenCounter = 900
+    state.stats.totalPruneTokens = 91_500
+
+    resetOnCompaction(state)
+
+    assert.equal(state.stats.pruneTokenCounter, 0, "pending counter cleared")
+    assert.equal(state.stats.totalPruneTokens, 91_500, "lifetime savings must survive compaction")
+})

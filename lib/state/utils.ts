@@ -350,10 +350,12 @@ export function resetOnCompaction(state: SessionState): void {
         turnNudgeAnchors: new Set<string>(),
         iterationNudgeAnchors: new Set<string>(),
     }
+    // Only the pending counter is stale after compaction. totalPruneTokens is
+    // the lifetime savings total that global stats aggregate, so it must not be
+    // reset here.
     state.stats = {
         ...state.stats,
         pruneTokenCounter: 0,
-        totalPruneTokens: 0,
     }
     state.systemPromptTokens = undefined
     state.compressionTiming.startsByCallId.clear()
