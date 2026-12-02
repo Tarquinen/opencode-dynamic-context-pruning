@@ -9,6 +9,7 @@ import type {
     ResolvedRangeCompression,
     SearchContext,
 } from "./types"
+import { CONTENT_SHAPE_ERROR, coerceContentArg } from "./args"
 
 const BLOCK_PLACEHOLDER_REGEX = /\(b(\d+)\)|\{block_(\d+)\}/gi
 
@@ -17,8 +18,14 @@ export function validateArgs(args: CompressRangeToolArgs): void {
         throw new Error("topic is required and must be a non-empty string")
     }
 
+    args.content = coerceContentArg(args.content, [
+        "startId",
+        "endId",
+        "summary",
+    ]) as CompressRangeToolArgs["content"]
+
     if (!Array.isArray(args.content) || args.content.length === 0) {
-        throw new Error("content is required and must be a non-empty array")
+        throw new Error(CONTENT_SHAPE_ERROR)
     }
 
     for (let index = 0; index < args.content.length; index++) {

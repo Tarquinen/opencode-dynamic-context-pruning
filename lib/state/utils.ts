@@ -239,6 +239,9 @@ export function loadPruneMessagesState(
                 directToolIds: toStringArray(block.directToolIds),
                 effectiveMessageIds: toStringArray(block.effectiveMessageIds),
                 effectiveToolIds: toStringArray(block.effectiveToolIds),
+                protectedToolCallIds: toStringArray(
+                    (block as { protectedToolCallIds?: unknown }).protectedToolCallIds,
+                ),
                 createdAt: typeof block.createdAt === "number" ? block.createdAt : 0,
                 deactivatedAt:
                     typeof block.deactivatedAt === "number" ? block.deactivatedAt : undefined,
@@ -347,4 +350,12 @@ export function resetOnCompaction(state: SessionState): void {
         turnNudgeAnchors: new Set<string>(),
         iterationNudgeAnchors: new Set<string>(),
     }
+    state.stats = {
+        ...state.stats,
+        pruneTokenCounter: 0,
+        totalPruneTokens: 0,
+    }
+    state.systemPromptTokens = undefined
+    state.compressionTiming.startsByCallId.clear()
+    state.compressionTiming.pendingByCallId.clear()
 }

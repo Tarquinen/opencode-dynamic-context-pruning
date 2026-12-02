@@ -101,7 +101,7 @@ export async function commands(cli, options, sessionID) {
             const id = await create(effect)
             const messages = await prompt(id, `OLD_PAYLOAD: Test ${effect}`)
             const data = await server.rpc("snapshot", { sessionID: id })
-            assert.equal(data.canCompress, false)
+            assert.equal(data.canCompress, effect !== "deny")
             assert.equal(data.context.prunedMessageCount, 0)
             const calls = messages.flatMap((message) =>
                 message.type === "assistant"
@@ -114,7 +114,10 @@ export async function commands(cli, options, sessionID) {
             else {
                 assert.equal(calls.length, 1)
                 assert.equal(calls[0].state.status, "error")
-                assert.match(JSON.stringify(calls[0].state.error), /not supported/)
+                assert.match(
+                    JSON.stringify(calls[0].state.error),
+                    /not supported|requires OpenCode 2\.0\.29/,
+                )
             }
         }
         const ids = await Promise.all([create("allow"), create("allow")])

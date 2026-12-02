@@ -50,7 +50,6 @@ export class Logger {
             const err = new Error()
             Error.prepareStackTrace = (_, stack) => stack
             const stack = err.stack as unknown as NodeJS.CallSite[]
-            Error.prepareStackTrace = originalPrepareStackTrace
 
             // Skip specified number of frames to get to actual caller
             for (let i = skipFrames; i < stack.length; i++) {
@@ -64,7 +63,19 @@ export class Logger {
             return "unknown"
         } catch {
             return "unknown"
+        } finally {
+            Error.prepareStackTrace = originalPrepareStackTrace
         }
+    }
+
+    private static readonly MAX_LOG_CHARS = 16_384
+
+    private truncateForLog(value: string): string {
+        if (value.length <= Logger.MAX_LOG_CHARS) return value
+        return (
+            value.slice(0, Logger.MAX_LOG_CHARS) +
+            `...[truncated ${value.length - Logger.MAX_LOG_CHARS} chars]`
+        )
     }
 
     private async write(level: string, component: string, message: string, data?: any) {
@@ -75,8 +86,10 @@ export class Logger {
 
             const timestamp = new Date().toISOString()
             const dataStr = this.formatData(data)
-
-            const logLine = `${timestamp} ${level.padEnd(5)} ${component}: ${message}${dataStr ? " | " + dataStr : ""}\n`
+            const line = this.truncateForLog(
+                `${timestamp} ${level.padEnd(5)} ${component}: ${message}${dataStr ? " | " + dataStr : ""}`,
+            )
+            const logLine = line + "\n"
 
             const dailyLogDir = join(this.logDir, "daily")
             if (!existsSync(dailyLogDir)) {
@@ -85,25 +98,31 @@ export class Logger {
 
             const logFile = join(dailyLogDir, `${new Date().toISOString().split("T")[0]}.log`)
             await writeFile(logFile, logLine, { flag: "a" })
-        } catch (error) {}
+        } catch {
+            // Logging must never break plugin execution.
+        }
     }
 
     info(message: string, data?: any) {
+        if (!this.enabled) return Promise.resolve()
         const component = this.getCallerFile(2)
         return this.write("INFO", component, message, data)
     }
 
     debug(message: string, data?: any) {
+        if (!this.enabled) return Promise.resolve()
         const component = this.getCallerFile(2)
         return this.write("DEBUG", component, message, data)
     }
 
     warn(message: string, data?: any) {
+        if (!this.enabled) return Promise.resolve()
         const component = this.getCallerFile(2)
         return this.write("WARN", component, message, data)
     }
 
     error(message: string, data?: any) {
+        if (!this.enabled) return Promise.resolve()
         const component = this.getCallerFile(2)
         return this.write("ERROR", component, message, data)
     }

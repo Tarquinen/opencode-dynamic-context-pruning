@@ -208,45 +208,6 @@ function buildMessagePriorityGuidance(
     return renderMessagePriorityGuidance(priorityLabel, refs)
 }
 
-function injectAnchoredNudge(message: WithParts, nudgeText: string): void {
-    if (!nudgeText.trim()) {
-        return
-    }
-
-    if (message.info.role === "user") {
-        if (appendToLastTextPart(message, nudgeText)) {
-            return
-        }
-
-        message.parts.push(createSyntheticTextPart(message, nudgeText))
-        return
-    }
-
-    if (message.info.role !== "assistant") {
-        return
-    }
-
-    if (!hasContent(message)) {
-        return
-    }
-
-    for (const part of message.parts) {
-        if (part.type === "text") {
-            if (appendToTextPart(part, nudgeText)) {
-                return
-            }
-        }
-    }
-
-    const syntheticPart = createSyntheticTextPart(message, nudgeText)
-    const firstToolIndex = message.parts.findIndex((p) => p.type === "tool")
-    if (firstToolIndex === -1) {
-        message.parts.push(syntheticPart)
-    } else {
-        message.parts.splice(firstToolIndex, 0, syntheticPart)
-    }
-}
-
 function collectAnchoredMessages(
     anchorMessageIds: Set<string>,
     messages: WithParts[],
@@ -287,38 +248,49 @@ function collectTurnNudgeAnchors(
     return turnNudgeAnchors
 }
 
-function applyRangeModeAnchoredNudge(
+function appendNudgeText(nudges: string[], nudgeText: string): void {
+    const trimmed = nudgeText.trim()
+    if (trimmed.length === 0) {
+        return
+    }
+    if (!nudges.includes(trimmed)) {
+        nudges.push(trimmed)
+    }
+}
+
+function buildRangeModeAnchoredNudge(
     anchorMessageIds: Set<string>,
     messages: WithParts[],
     baseNudgeText: string,
     compressedBlockGuidance: string,
-): void {
+): string | null {
     const nudgeText = appendGuidanceToDcpTag(baseNudgeText, compressedBlockGuidance)
     if (!nudgeText.trim()) {
-        return
+        return null
     }
-
-    for (const { message } of collectAnchoredMessages(anchorMessageIds, messages)) {
-        injectAnchoredNudge(message, nudgeText)
+    if (collectAnchoredMessages(anchorMessageIds, messages).length === 0) {
+        return null
     }
+    return nudgeText
 }
 
-function applyMessageModeAnchoredNudge(
+function buildMessageModeAnchoredNudges(
     anchorMessageIds: Set<string>,
     messages: WithParts[],
     baseNudgeText: string,
     compressionPriorities?: CompressionPriorityMap,
-): void {
-    for (const { message, index } of collectAnchoredMessages(anchorMessageIds, messages)) {
+): string[] {
+    const nudges: string[] = []
+    for (const { index } of collectAnchoredMessages(anchorMessageIds, messages)) {
         const priorityGuidance = buildMessagePriorityGuidance(
             messages,
             compressionPriorities,
             index,
             MESSAGE_MODE_NUDGE_PRIORITY,
         )
-        const nudgeText = appendGuidanceToDcpTag(baseNudgeText, priorityGuidance)
-        injectAnchoredNudge(message, nudgeText)
+        appendNudgeText(nudges, appendGuidanceToDcpTag(baseNudgeText, priorityGuidance))
     }
+    return nudges
 }
 
 export function applyAnchoredNudges(
@@ -329,46 +301,60 @@ export function applyAnchoredNudges(
     compressionPriorities?: CompressionPriorityMap,
 ): void {
     const turnNudgeAnchors = collectTurnNudgeAnchors(state, config, messages)
+    const nudges: string[] = []
 
     if (config.compress.mode === "message") {
-        applyMessageModeAnchoredNudge(
+        for (const nudge of buildMessageModeAnchoredNudges(
             state.nudges.contextLimitAnchors,
             messages,
             prompts.contextLimitNudge,
             compressionPriorities,
-        )
-        applyMessageModeAnchoredNudge(
+        )) {
+            appendNudgeText(nudges, nudge)
+        }
+        for (const nudge of buildMessageModeAnchoredNudges(
             turnNudgeAnchors,
             messages,
             prompts.turnNudge,
             compressionPriorities,
-        )
-        applyMessageModeAnchoredNudge(
+        )) {
+            appendNudgeText(nudges, nudge)
+        }
+        for (const nudge of buildMessageModeAnchoredNudges(
             state.nudges.iterationNudgeAnchors,
             messages,
             prompts.iterationNudge,
             compressionPriorities,
-        )
+        )) {
+            appendNudgeText(nudges, nudge)
+        }
+        state.systemPromptNudge = nudges.length > 0 ? nudges.join("\n\n") : null
         return
     }
 
     const compressedBlockGuidance = buildCompressedBlockGuidance(state)
-    applyRangeModeAnchoredNudge(
-        state.nudges.contextLimitAnchors,
-        messages,
-        prompts.contextLimitNudge,
-        compressedBlockGuidance,
-    )
-    applyRangeModeAnchoredNudge(
-        turnNudgeAnchors,
-        messages,
-        prompts.turnNudge,
-        compressedBlockGuidance,
-    )
-    applyRangeModeAnchoredNudge(
-        state.nudges.iterationNudgeAnchors,
-        messages,
-        prompts.iterationNudge,
-        compressedBlockGuidance,
-    )
+    const rangeNudges = [
+        buildRangeModeAnchoredNudge(
+            state.nudges.contextLimitAnchors,
+            messages,
+            prompts.contextLimitNudge,
+            compressedBlockGuidance,
+        ),
+        buildRangeModeAnchoredNudge(
+            turnNudgeAnchors,
+            messages,
+            prompts.turnNudge,
+            compressedBlockGuidance,
+        ),
+        buildRangeModeAnchoredNudge(
+            state.nudges.iterationNudgeAnchors,
+            messages,
+            prompts.iterationNudge,
+            compressedBlockGuidance,
+        ),
+    ]
+    for (const nudge of rangeNudges) {
+        if (nudge) appendNudgeText(nudges, nudge)
+    }
+    state.systemPromptNudge = nudges.length > 0 ? nudges.join("\n\n") : null
 }

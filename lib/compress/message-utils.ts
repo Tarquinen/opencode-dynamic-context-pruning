@@ -11,6 +11,7 @@ import type {
     ResolvedMessageCompressionsResult,
     SearchContext,
 } from "./types"
+import { CONTENT_SHAPE_ERROR, coerceContentArg } from "./args"
 
 interface SkippedIssue {
     kind: string
@@ -32,8 +33,14 @@ export function validateArgs(args: CompressMessageToolArgs): void {
         throw new Error("topic is required and must be a non-empty string")
     }
 
+    args.content = coerceContentArg(args.content, [
+        "messageId",
+        "topic",
+        "summary",
+    ]) as CompressMessageToolArgs["content"]
+
     if (!Array.isArray(args.content) || args.content.length === 0) {
-        throw new Error("content is required and must be a non-empty array")
+        throw new Error(CONTENT_SHAPE_ERROR)
     }
 
     for (let index = 0; index < args.content.length; index++) {

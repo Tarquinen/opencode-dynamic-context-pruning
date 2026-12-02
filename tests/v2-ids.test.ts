@@ -140,8 +140,8 @@ test("V2 cleans echoed IDs and priorities before injecting correct protected/mes
     )
     assert.equal(
         stripHallucinationsFromString("@4@ [high]"),
-        "@4@ [high]",
-        "V1 cleanup remains XML-only",
+        "",
+        "cleanup strips DCP compact markers regardless of format",
     )
 })
 

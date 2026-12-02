@@ -8,6 +8,7 @@ import {
 } from "./lib/host-permissions"
 import { Logger } from "./lib/logger"
 import { createSessionState } from "./lib/state"
+import type { SessionState } from "./lib/state"
 import { PromptStore } from "./lib/prompts/store"
 import {
     createChatMessageTransformHandler,
@@ -16,9 +17,11 @@ import {
     createSystemPromptHandler,
     createTextCompleteHandler,
 } from "./lib/hooks"
+import { registerV1Commands } from "./lib/commands/register"
 import { configureClientAuth, isSecureMode } from "./lib/auth"
 import { startAutoUpdate } from "./lib/update"
 import { setup } from "./lib/v2"
+import { installV1WireTransform } from "./lib/v1-wire"
 
 const server: Plugin = (async (ctx) => {
     const config = getConfig(ctx)
@@ -28,7 +31,27 @@ const server: Plugin = (async (ctx) => {
     }
 
     const logger = new Logger(config.debug)
-    const state = createSessionState()
+    const states = new Map<string, SessionState>()
+    let activeSessionId: string | null = null
+    const getState = (sessionId?: string): SessionState => {
+        const id = sessionId ?? activeSessionId ?? "__default__"
+        let sessionState = states.get(id)
+        if (!sessionState) {
+            sessionState = createSessionState()
+            states.set(id, sessionState)
+        }
+        activeSessionId = id
+        return sessionState
+    }
+    const state = new Proxy({} as SessionState, {
+        get(_target, prop) {
+            return (getState() as any)[prop]
+        },
+        set(_target, prop, value) {
+            ;(getState() as any)[prop] = value
+            return true
+        },
+    })
     const prompts = new PromptStore(logger, ctx.directory, config.experimental.customPrompts)
     const hostPermissions: HostPermissionSnapshot = {
         global: undefined,
@@ -44,6 +67,8 @@ const server: Plugin = (async (ctx) => {
         strategies: config.strategies,
     })
 
+    installV1WireTransform(getState)
+
     startAutoUpdate(ctx, config.autoUpdate)
 
     const compressToolContext = {
@@ -56,14 +81,14 @@ const server: Plugin = (async (ctx) => {
 
     return {
         "experimental.chat.system.transform": createSystemPromptHandler(
-            state,
+            getState,
             logger,
             config,
             prompts,
         ),
         "experimental.chat.messages.transform": createChatMessageTransformHandler(
             ctx.client,
-            state,
+            getState,
             logger,
             config,
             prompts,
@@ -72,13 +97,13 @@ const server: Plugin = (async (ctx) => {
         "experimental.text.complete": createTextCompleteHandler(),
         "command.execute.before": createCommandExecuteHandler(
             ctx.client,
-            state,
+            getState,
             logger,
             config,
             ctx.directory,
             hostPermissions,
         ),
-        event: createEventHandler(state, logger),
+        event: createEventHandler(getState, logger),
         tool: {
             ...(config.compress.permission !== "deny" && {
                 compress:
@@ -95,13 +120,7 @@ const server: Plugin = (async (ctx) => {
                 config.compress.permission = "deny"
             }
 
-            if (config.commands.enabled && config.compress.permission !== "deny") {
-                opencodeConfig.command ??= {}
-                opencodeConfig.command["dcp-compress"] = {
-                    template: "",
-                    description: "Trigger DCP manual compression with: /dcp-compress [focus]",
-                }
-            }
+            registerV1Commands(opencodeConfig, config)
 
             const toolsToAdd: string[] = []
             if (config.compress.permission !== "deny" && !config.experimental.allowSubAgents) {

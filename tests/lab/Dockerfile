@@ -5,7 +5,8 @@ ARG V1=1.18.29
 RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates git \
     && rm -rf /var/lib/apt/lists/* \
     && npm install --prefix /opt/v2 @opencode/cli@${V2} \
-    && npm install --prefix /opt/v1 opencode-ai@${V1}
+    && npm install --prefix /opt/v1 opencode-ai@${V1} \
+    && npm install --prefix /opt/v1 @ai-sdk/openai
 
 ENV PATH="/opt/v2/node_modules/.bin:${PATH}" \
     HOME=/lab/home \

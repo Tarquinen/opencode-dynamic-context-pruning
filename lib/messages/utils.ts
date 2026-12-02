@@ -167,14 +167,14 @@ export const replaceBlockIdsWithBlocked = (text: string, format: IdFormat = "xml
     return text.replace(DCP_BLOCK_ID_TAG_REGEX, "$1BLOCKED$2")
 }
 
-export const stripHallucinationsFromString = (text: string, format: IdFormat = "xml"): string => {
-    if (format === "compact") text = text.replace(COMPACT_TAG_REGEX, "")
+export const stripHallucinationsFromString = (text: string, _format: IdFormat = "xml"): string => {
     const withoutKnownSuffixes = text
         .replace(INJECTED_MESSAGE_ID_SUFFIX_REGEX, "")
         .replace(HALLUCINATED_PARAMETER_SUFFIX_REGEX, "")
     return withoutKnownSuffixes
         .replace(DCP_PAIRED_TAG_REGEX, "")
         .replace(DCP_UNPAIRED_TAG_REGEX, "")
+        .replace(COMPACT_TAG_REGEX, "")
 }
 
 export const stripHallucinations = (messages: WithParts[], format: IdFormat = "xml"): void => {

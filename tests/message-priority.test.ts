@@ -408,15 +408,15 @@ test("message-mode nudges append to existing text parts and list only earlier vi
     )
 
     assert.equal(messages[2]?.parts.length, 1)
-
-    const injectedNudge = messages[2]?.parts[0]
-    assert.equal(injectedNudge?.type, "text")
-    assert.match((injectedNudge as any).text, /\n\n<dcp-system-reminder>Base context nudge/)
-    assert.match((injectedNudge as any).text, /Message priority context:/)
-    assert.match((injectedNudge as any).text, /High-priority message IDs before this point: m0001/)
-    assert.doesNotMatch((injectedNudge as any).text, /m0002/)
-    assert.doesNotMatch((injectedNudge as any).text, /m0003/)
-    assert.doesNotMatch((injectedNudge as any).text, /m0004/)
+    assert.match(state.systemPromptNudge ?? "", /<dcp-system-reminder>Base context nudge/)
+    assert.match(state.systemPromptNudge ?? "", /Message priority context:/)
+    assert.match(
+        state.systemPromptNudge ?? "",
+        /High-priority message IDs before this point: m0001/,
+    )
+    assert.doesNotMatch(state.systemPromptNudge ?? "", /m0002/)
+    assert.doesNotMatch(state.systemPromptNudge ?? "", /m0003/)
+    assert.doesNotMatch(state.systemPromptNudge ?? "", /m0004/)
 })
 
 test("message-mode nudges exclude protected user messages from priority guidance", () => {
@@ -450,10 +450,12 @@ test("message-mode nudges exclude protected user messages from priority guidance
         compressionPriorities,
     )
 
-    const injectedNudge = messages[2]?.parts[0]
-    assert.equal(injectedNudge?.type, "text")
-    assert.match((injectedNudge as any).text, /High-priority message IDs before this point: m0002/)
-    assert.doesNotMatch((injectedNudge as any).text, /m0001/)
+    assert.equal(messages[2]?.parts.length, 1)
+    assert.match(
+        state.systemPromptNudge ?? "",
+        /High-priority message IDs before this point: m0002/,
+    )
+    assert.doesNotMatch(state.systemPromptNudge ?? "", /m0001/)
 })
 
 test("range-mode nudges append to existing text parts before tool outputs", () => {
@@ -491,15 +493,14 @@ test("range-mode nudges append to existing text parts before tool outputs", () =
     })
 
     assert.equal(messages[1]?.parts.length, 2)
-
-    const injectedNudge = messages[1]?.parts[0]
-    const toolOutput = messages[1]?.parts[1]
-    assert.equal(injectedNudge?.type, "text")
-    assert.equal(toolOutput?.type, "tool")
-    assert.match((injectedNudge as any).text, /\n\n<dcp-system-reminder>Base context nudge/)
-    assert.match((injectedNudge as any).text, /Compressed block context:/)
-    assert.match((injectedNudge as any).text, /Active compressed blocks in this session: 1 \(b7\)/)
-    assert.equal((toolOutput as any).state.output, "task output body")
+    assert.equal((messages[1]?.parts[0] as any).text, "Working summary.")
+    assert.equal((messages[1]?.parts[1] as any).state.output, "task output body")
+    assert.match(state.systemPromptNudge ?? "", /<dcp-system-reminder>Base context nudge/)
+    assert.match(state.systemPromptNudge ?? "", /Compressed block context:/)
+    assert.match(
+        state.systemPromptNudge ?? "",
+        /Active compressed blocks in this session: 1 \(b7\)/,
+    )
 })
 
 test("range-mode nudges inject only once for assistant messages with multiple text parts", () => {
@@ -535,8 +536,9 @@ test("range-mode nudges inject only once for assistant messages with multiple te
         iterationNudge: "<dcp-system-reminder>Base iteration nudge</dcp-system-reminder>",
     })
 
-    assert.match((messages[1]?.parts[0] as any).text, /Base context nudge/)
-    assert.doesNotMatch((messages[1]?.parts[1] as any).text, /Base context nudge/)
+    assert.equal((messages[1]?.parts[0] as any).text, "First chunk.")
+    assert.equal((messages[1]?.parts[1] as any).text, "Second chunk.")
+    assert.match(state.systemPromptNudge ?? "", /Base context nudge/)
 })
 
 test("range-mode nudges skip empty assistant messages to avoid prefill (issue #463)", () => {
@@ -570,6 +572,7 @@ test("range-mode nudges skip empty assistant messages to avoid prefill (issue #4
     })
 
     assert.equal(messages[1]?.parts.length, 0)
+    assert.match(state.systemPromptNudge ?? "", /Base context nudge/)
 })
 
 test("range-mode nudges skip assistant with only pending tool parts (issue #463)", () => {
@@ -617,6 +620,7 @@ test("range-mode nudges skip assistant with only pending tool parts (issue #463)
 
     assert.equal(messages[1]?.parts.length, 1)
     assert.equal(messages[1]?.parts[0]?.type, "tool")
+    assert.match(state.systemPromptNudge ?? "", /Base context nudge/)
 })
 
 test("range-mode nudges skip assistant messages with only empty text parts (issue #463)", () => {

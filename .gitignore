@@ -42,7 +42,9 @@ notes/
 test-update.ts
 
 # Documentation (local development only)
-docs/
+docs/*
+!docs/engineering/
+!docs/engineering/**
 SCHEMA_NOTES.md
 
 repomix-output.xml

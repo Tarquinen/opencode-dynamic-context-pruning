@@ -55,6 +55,7 @@ export interface CompressionBlock {
     directToolIds: string[]
     effectiveMessageIds: string[]
     effectiveToolIds: string[]
+    protectedToolCallIds: string[]
     createdAt: number
     deactivatedAt?: number
     deactivatedByBlockId?: number
@@ -111,4 +112,5 @@ export interface SessionState {
     currentTurn: number
     modelContextLimit: number | undefined
     systemPromptTokens: number | undefined
+    systemPromptNudge: string | null
 }
