@@ -110,8 +110,16 @@ export function createCompressRangeTool(ctx: ToolContext): ReturnType<typeof too
                     plan.selection.endReference,
                 )
 
-                const summaryWithUsers = appendProtectedUserMessages(
+                const completedSummary = appendMissingBlockSummaries(
                     injected.expandedSummary,
+                    missingBlockIds,
+                    searchContext.summaryByBlockId,
+                    injected.consumedBlockIds,
+                    ctx.state.idFormat,
+                )
+
+                const summaryWithUsers = appendProtectedUserMessages(
+                    completedSummary.expandedSummary,
                     plan.selection,
                     searchContext,
                     ctx.state,
@@ -137,19 +145,11 @@ export function createCompressRangeTool(ctx: ToolContext): ReturnType<typeof too
                     ctx.config.protectedFilePatterns,
                 )
 
-                const completedSummary = appendMissingBlockSummaries(
-                    summaryWithTools,
-                    missingBlockIds,
-                    searchContext.summaryByBlockId,
-                    injected.consumedBlockIds,
-                    ctx.state.idFormat,
-                )
-
                 preparedPlans.push({
                     entry: plan.entry,
                     selection: plan.selection,
                     anchorMessageId: plan.anchorMessageId,
-                    finalSummary: completedSummary.expandedSummary,
+                    finalSummary: summaryWithTools,
                     consumedBlockIds: completedSummary.consumedBlockIds,
                 })
             }
