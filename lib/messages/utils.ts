@@ -177,6 +177,54 @@ export const stripHallucinationsFromString = (text: string, format: IdFormat = "
         .replace(DCP_UNPAIRED_TAG_REGEX, "")
 }
 
+// A model that copies DCP's markers puts them where DCP does: at the end of its reply.
+const ECHOED_TAIL_REGEX = new RegExp(
+    `(?:<dcp-system-reminder>(?:(?!</dcp-system-reminder>)[\\s\\S])*</dcp-system-reminder>|${COMPACT_TAG_REGEX.source})$`,
+    "i",
+)
+
+// OpenCode stores the text of a Responses message from its final event, replacing the
+// streamed deltas, so cleaning that one event cleans the reply.
+export function cleanResponsesEvent(json: string) {
+    if (!json.includes('"response.output_item.done"')) return json
+    const event = JSON.parse(json)
+    if (event.type !== "response.output_item.done" || event.item?.type !== "message") return json
+    if (!Array.isArray(event.item.content)) return json
+    let last
+    for (const part of event.item.content) if (part.type === "output_text") last = part
+    if (typeof last?.text !== "string") return json
+    let text = last.text.trimEnd()
+    if (!ECHOED_TAIL_REGEX.test(text)) return json
+    while (ECHOED_TAIL_REGEX.test(text)) text = text.replace(ECHOED_TAIL_REGEX, "").trimEnd()
+    last.text = text
+    return JSON.stringify(event)
+}
+
+export function cleanResponsesStream(body: ReadableStream<Uint8Array>) {
+    const decoder = new TextDecoder()
+    const encoder = new TextEncoder()
+    let pending = ""
+    return body.pipeThrough(
+        new TransformStream<Uint8Array, Uint8Array>({
+            transform(chunk, controller) {
+                const lines = (pending + decoder.decode(chunk, { stream: true })).split("\n")
+                pending = lines.pop()!
+                let out = ""
+                for (const line of lines) {
+                    if (line.startsWith("data: "))
+                        out += "data: " + cleanResponsesEvent(line.slice(6))
+                    else out += line
+                    out += "\n"
+                }
+                controller.enqueue(encoder.encode(out))
+            },
+            flush(controller) {
+                controller.enqueue(encoder.encode(pending + decoder.decode()))
+            },
+        }),
+    )
+}
+
 export const stripHallucinations = (messages: WithParts[], format: IdFormat = "xml"): void => {
     for (const message of messages) {
         for (const part of message.parts) {
