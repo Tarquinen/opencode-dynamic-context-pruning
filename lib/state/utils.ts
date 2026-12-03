@@ -60,7 +60,12 @@ export async function isSubAgentSession(client: any, sessionID: string): Promise
     }
 }
 
-export function findLastCompactionTimestamp(messages: WithParts[]): number {
+export interface CompactionSummary {
+    id: string
+    timestamp: number
+}
+
+export function findLastCompactionSummary(messages: WithParts[]): CompactionSummary | null {
     for (let i = messages.length - 1; i >= 0; i--) {
         const msg = messages[i]
         if (!isMessageWithInfo(msg)) {
@@ -72,10 +77,14 @@ export function findLastCompactionTimestamp(messages: WithParts[]): number {
             msg.info.finish &&
             !msg.info.error
         ) {
-            return msg.info.time.created
+            return { id: msg.info.id, timestamp: msg.info.time.created }
         }
     }
-    return 0
+    return null
+}
+
+export function findLastCompactionTimestamp(messages: WithParts[]): number {
+    return findLastCompactionSummary(messages)?.timestamp ?? 0
 }
 
 export function countTurns(state: SessionState, messages: WithParts[]): number {
@@ -333,18 +342,3 @@ export function getActiveSummaryTokenUsage(state: SessionState): number {
     return total
 }
 
-export function resetOnCompaction(state: SessionState): void {
-    state.toolParameters.clear()
-    state.prune.tools = new Map<string, number>()
-    state.prune.messages = createPruneMessagesState()
-    state.messageIds = {
-        byRawId: new Map<string, string>(),
-        byRef: new Map<string, string>(),
-        nextRef: 1,
-    }
-    state.nudges = {
-        contextLimitAnchors: new Set<string>(),
-        turnNudgeAnchors: new Set<string>(),
-        iterationNudgeAnchors: new Set<string>(),
-    }
-}

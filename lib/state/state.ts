@@ -4,9 +4,9 @@ import { applyPendingCompressionDurations } from "../compress/timing"
 import { loadManualModeSetting, loadSessionState, saveSessionState } from "./persistence"
 import {
     isSubAgentSession,
+    findLastCompactionSummary,
     findLastCompactionTimestamp,
     countTurns,
-    resetOnCompaction,
     createPruneMessagesState,
     loadPruneMessagesState,
     loadPruneMap,
@@ -45,18 +45,16 @@ export const checkSession = async (
         }
     }
 
-    const lastCompactionTimestamp = findLastCompactionTimestamp(messages)
-    if (lastCompactionTimestamp > state.lastCompaction) {
-        state.lastCompaction = lastCompactionTimestamp
-        resetOnCompaction(state)
-        logger.info("Detected compaction - reset stale state", {
-            timestamp: lastCompactionTimestamp,
-        })
-
-        saveSessionState(state, logger).catch((error) => {
-            logger.warn("Failed to persist state reset after compaction", {
-                error: error instanceof Error ? error.message : String(error),
-            })
+    const lastCompactionSummary = findLastCompactionSummary(messages)
+    if (lastCompactionSummary && lastCompactionSummary.timestamp > state.lastCompaction) {
+        state.lastCompaction = lastCompactionSummary.timestamp
+        state.lastCompactionAnomaly = {
+            detectedAt: Date.now(),
+            summaryMessageId: lastCompactionSummary.id,
+        }
+        logger.warn("Native compaction summary detected — state preserved", {
+            timestamp: lastCompactionSummary.timestamp,
+            summaryMessageId: lastCompactionSummary.id,
         })
     }
 

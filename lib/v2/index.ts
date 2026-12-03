@@ -23,6 +23,7 @@ import {
     injectMessageIds,
     injectExtendedSubAgentResults,
     prune,
+    reconcileCompressionBlocks,
     stripHallucinations,
     syncCompressionBlocks,
 } from "../messages"
@@ -219,6 +220,20 @@ export async function setup(ctx: Plugin.Context) {
                 })
                 stripHallucinations(view.messages, state.idFormat)
                 assignMessageRefs(state, view.messages)
+                if (kind === "context") {
+                    const dropped = reconcileCompressionBlocks(
+                        state,
+                        logger,
+                        new Set(view.messages.map((message) => message.info.id)),
+                    )
+                    if (dropped > 0) {
+                        await saveSessionState(state, logger).catch((error) => {
+                            logger.warn("Failed to persist state after block reconciliation", {
+                                error: error instanceof Error ? error.message : String(error),
+                            })
+                        })
+                    }
+                }
                 // Compaction may select only a prefix; block origins can be in the retained tail.
                 syncCompressionBlocks(state, logger, messages)
                 syncToolCache(state, config, logger, view.messages)

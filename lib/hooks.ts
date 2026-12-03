@@ -9,6 +9,7 @@ import {
     injectExtendedSubAgentResults,
     injectMessageIds,
     prune,
+    reconcileCompressionBlocks,
     stripHallucinations,
     stripHallucinationsFromString,
     stripStaleMetadata,
@@ -123,6 +124,19 @@ export function createChatMessageTransformHandler(
         }
 
         await checkSession(client, state, logger, output.messages, config.manualMode.enabled)
+
+        const dropped = reconcileCompressionBlocks(
+            state,
+            logger,
+            new Set(output.messages.map((message) => message.info.id)),
+        )
+        if (dropped > 0) {
+            await saveSessionState(state, logger).catch((error) => {
+                logger.warn("Failed to persist state after block reconciliation", {
+                    error: error instanceof Error ? error.message : String(error),
+                })
+            })
+        }
 
         syncCompressPermissionState(state, config, hostPermissions, output.messages)
 
