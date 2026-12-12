@@ -191,6 +191,7 @@ DCP provides a TUI panel and one prompt-producing slash command:
 
 - `/dcp` — Opens the DCP panel with context, stats, and manual-mode controls.
 - `/dcp-compress [focus]` — Asks the model to run one compression pass. Optional focus text directs what content to compress, following the active `compress.mode`.
+- `/dcp read <n> [maxTokens]` — Peeks at a compression's original messages within a token budget (default 4000, newest first) without decompressing; the block stays compressed.
 
 ### Prompt Overrides
 
