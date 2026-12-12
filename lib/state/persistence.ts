@@ -227,6 +227,13 @@ function emptyPersistedState(manualMode: boolean): PersistedSessionState {
         stats: {
             pruneTokenCounter: 0,
             totalPruneTokens: 0,
+            costUsd: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            reasoningTokens: 0,
+            cacheReadTokens: 0,
+            cacheWriteTokens: 0,
+            requestCount: 0,
         },
         lastUpdated: new Date().toISOString(),
     }
@@ -254,14 +261,41 @@ export async function saveManualModeSetting(
 
 export interface AggregatedStats {
     totalTokens: number
+    totalCostUsd: number
+    totalCacheReadTokens: number
+    totalCacheWriteTokens: number
     totalTools: number
     totalMessages: number
     sessionCount: number
 }
 
+/**
+ * Backward-compatible stats merge: older state files only carry the two
+ * prune counters, so every field defaults to 0 when absent or malformed.
+ */
+// Hermes — mergePersistedStats (backward-compatible stats merge)
+export function mergePersistedStats(persisted?: SessionStats): SessionStats {
+    const fresh = (value: unknown): number =>
+        typeof value === "number" && Number.isFinite(value) ? value : 0
+    return {
+        pruneTokenCounter: fresh(persisted?.pruneTokenCounter),
+        totalPruneTokens: fresh(persisted?.totalPruneTokens),
+        costUsd: fresh(persisted?.costUsd),
+        inputTokens: fresh(persisted?.inputTokens),
+        outputTokens: fresh(persisted?.outputTokens),
+        reasoningTokens: fresh(persisted?.reasoningTokens),
+        cacheReadTokens: fresh(persisted?.cacheReadTokens),
+        cacheWriteTokens: fresh(persisted?.cacheWriteTokens),
+        requestCount: fresh(persisted?.requestCount),
+    }
+}
+
 export async function loadAllSessionStats(logger: Logger): Promise<AggregatedStats> {
     const result: AggregatedStats = {
         totalTokens: 0,
+        totalCostUsd: 0,
+        totalCacheReadTokens: 0,
+        totalCacheWriteTokens: 0,
         totalTools: 0,
         totalMessages: 0,
         sessionCount: 0,
@@ -283,6 +317,16 @@ export async function loadAllSessionStats(logger: Logger): Promise<AggregatedSta
 
                 if (state?.stats?.totalPruneTokens && state?.prune) {
                     result.totalTokens += state.stats.totalPruneTokens
+                    result.totalCostUsd +=
+                        typeof state.stats.costUsd === "number" ? state.stats.costUsd : 0
+                    result.totalCacheReadTokens +=
+                        typeof state.stats.cacheReadTokens === "number"
+                            ? state.stats.cacheReadTokens
+                            : 0
+                    result.totalCacheWriteTokens +=
+                        typeof state.stats.cacheWriteTokens === "number"
+                            ? state.stats.cacheWriteTokens
+                            : 0
                     result.totalTools += state.prune.tools
                         ? Object.keys(state.prune.tools).length
                         : 0

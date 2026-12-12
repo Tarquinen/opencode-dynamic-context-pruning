@@ -248,6 +248,7 @@ export function loadPruneMessagesState(
                         ? block.deactivatedByBlockId
                         : undefined,
                 summary: typeof block.summary === "string" ? block.summary : "",
+                reQueryToolIds: toStringArray(block.reQueryToolIds),
             })
         }
     }

@@ -2,7 +2,8 @@ import { getConfig, type PluginConfig } from "../config"
 import { Logger } from "../logger"
 import { filterMessages } from "../messages/shape"
 import { createSessionState, type SessionState, type WithParts } from "../state"
-import { loadSessionState } from "../state/persistence"
+import { loadSessionState, mergePersistedStats } from "../state/persistence"
+import { applySessionUsage } from "../cost-metrics"
 import { findLastCompactionTimestamp, loadPruneMap, loadPruneMessagesState } from "../state/utils"
 import type { TuiApi } from "./types"
 
@@ -54,11 +55,12 @@ export async function buildSessionState(
         state.nudges.contextLimitAnchors = new Set(persisted.nudges.contextLimitAnchors || [])
         state.nudges.turnNudgeAnchors = new Set(persisted.nudges.turnNudgeAnchors || [])
         state.nudges.iterationNudgeAnchors = new Set(persisted.nudges.iterationNudgeAnchors || [])
-        state.stats = {
-            pruneTokenCounter: persisted.stats?.pruneTokenCounter || 0,
-            totalPruneTokens: persisted.stats?.totalPruneTokens || 0,
-        }
+        state.stats = mergePersistedStats(persisted.stats)
     }
+
+    // Recompute cost/usage totals from the live messages so the panel reflects
+    // the current session even if persisted stats are stale.
+    applySessionUsage(state, messages)
 
     return state
 }

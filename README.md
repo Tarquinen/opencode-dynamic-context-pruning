@@ -220,6 +220,10 @@ The `protectedTools` arrays in `commands` and `strategies` add to this default l
 
 For the `compress` tool, `compress.protectedTools` ensures specific tool outputs are appended to the compressed summary. By default it includes `task`, `skill`, `todowrite`, and `todoread`.
 
+### Cost & Usage Metrics
+
+`/dcp stats` and the TUI stats panel also report the session's provider-reported cost (USD) and token breakdown (input, output, reasoning, cache read/write), plus all-time cost across persisted DCP sessions. They count **re-queries** too: tool calls that re-run an identical tool invocation that sits behind an active compression block. A rising re-query count is a signal that the model is re-reading content the summary dropped — useful for judging whether compression is actually helping or just trading tokens for re-work.
+
 ## Impact on Prompt Caching
 
 LLM providers cache prompts based on exact prefix matching. When DCP prunes content, it changes messages, which invalidates cached prefixes from that point forward.

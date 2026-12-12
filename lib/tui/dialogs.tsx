@@ -1,6 +1,7 @@
 /** @jsxImportSource @opentui/solid */
 
 import type { analyzeContextTokens } from "../commands/context"
+import { formatCost } from "../commands/stats"
 import { formatTokenCount } from "../ui/utils"
 import { formatDuration, formatRatio } from "./format"
 import { ActionRow, Card, DcpFrame, Metric, Progress, PromptRow, StatusPill } from "./ui"
@@ -121,6 +122,24 @@ export function StatsDialog(props: { api: ViewApi; report: StatsReport; onBack: 
                     label="Messages pruned"
                     value={`${props.report.sessionMessages}`}
                 />
+                <Metric
+                    theme={theme}
+                    label="Cost"
+                    value={formatCost(props.report.sessionUsage.costUsd)}
+                    hint="provider-reported"
+                />
+                <Metric
+                    theme={theme}
+                    label="Cache read"
+                    value={`~${formatTokenCount(props.report.sessionUsage.cacheReadTokens)}`}
+                    hint={`~${formatTokenCount(props.report.sessionUsage.cacheWriteTokens)} write`}
+                />
+                <Metric
+                    theme={theme}
+                    label="Re-queries"
+                    value={`${props.report.sessionReQueries}`}
+                    hint="re-run behind blocks"
+                />
             </Card>
             <Card theme={theme} title="All time">
                 <Metric
@@ -128,6 +147,12 @@ export function StatsDialog(props: { api: ViewApi; report: StatsReport; onBack: 
                     label="Tokens saved"
                     value={`~${formatTokenCount(props.report.allTime.totalTokens)}`}
                     hint="tokens"
+                />
+                <Metric
+                    theme={theme}
+                    label="Cost"
+                    value={formatCost(props.report.allTime.totalCostUsd)}
+                    hint="provider-reported"
                 />
                 <Metric
                     theme={theme}

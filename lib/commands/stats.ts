@@ -10,6 +10,7 @@ import { formatTokenCount } from "../ui/utils"
 import { loadAllSessionStats, type AggregatedStats } from "../state/persistence"
 import { getCurrentParams } from "../token-utils"
 import { getActiveCompressionTargets } from "./compression-targets"
+import { countActiveReQueries, type SessionUsageTotals } from "../cost-metrics"
 
 export interface StatsCommandContext {
     client: any
@@ -26,6 +27,8 @@ export function formatStatsMessage(
     sessionMessages: number,
     sessionDurationMs: number,
     allTime: AggregatedStats,
+    usage: SessionUsageTotals,
+    reQueries: number,
 ): string {
     const lines: string[] = []
 
@@ -43,14 +46,34 @@ export function formatStatsMessage(
     lines.push(`  Messages:         ${sessionMessages}`)
     lines.push(`  Tools:            ${sessionTools}`)
     lines.push("")
+    lines.push("Cost & usage:")
+    lines.push("─".repeat(60))
+    lines.push(`  Cost:            ${formatCost(usage.costUsd)}`)
+    lines.push(`  Cache read:      ~${formatTokenCount(usage.cacheReadTokens)}`)
+    lines.push(`  Cache write:     ~${formatTokenCount(usage.cacheWriteTokens)}`)
+    lines.push(`  Reasoning:       ~${formatTokenCount(usage.reasoningTokens)}`)
+    lines.push(`  Requests:        ${usage.requestCount}`)
+    lines.push(`  Re-queries:      ${reQueries} (tool calls re-run behind active blocks)`)
+    lines.push("")
     lines.push("All-time:")
     lines.push("─".repeat(60))
     lines.push(`  Tokens saved:    ~${formatTokenCount(allTime.totalTokens)}`)
+    lines.push(`  Cost:            ${formatCost(allTime.totalCostUsd)}`)
     lines.push(`  Tools pruned:     ${allTime.totalTools}`)
     lines.push(`  Messages pruned:  ${allTime.totalMessages}`)
     lines.push(`  Sessions:         ${allTime.sessionCount}`)
 
     return lines.join("\n")
+}
+
+export function formatCost(costUsd: number): string {
+    if (!Number.isFinite(costUsd) || costUsd <= 0) {
+        return "n/a (not reported by provider)"
+    }
+    if (costUsd < 0.01) {
+        return `<$0.01 (${costUsd.toFixed(4)})`
+    }
+    return `$${costUsd.toFixed(2)}`
 }
 
 function formatCompressionRatio(inputTokens: number, outputTokens: number): string {
@@ -100,6 +123,8 @@ export async function handleStatsCommand(ctx: StatsCommandContext): Promise<void
         report.sessionMessages,
         report.sessionDurationMs,
         report.allTime,
+        report.sessionUsage,
+        report.sessionReQueries,
     )
 
     const params = getCurrentParams(state, messages, logger)
@@ -111,9 +136,12 @@ export async function handleStatsCommand(ctx: StatsCommandContext): Promise<void
         sessionTools: report.sessionTools,
         sessionMessages: report.sessionMessages,
         sessionDurationMs: report.sessionDurationMs,
+        sessionCostUsd: report.sessionUsage.costUsd,
+        sessionReQueries: report.sessionReQueries,
         allTimeTokens: report.allTime.totalTokens,
         allTimeTools: report.allTime.totalTools,
         allTimeMessages: report.allTime.totalMessages,
+        allTimeCostUsd: report.allTime.totalCostUsd,
     })
 }
 
@@ -148,12 +176,26 @@ export async function buildStatsReport(state: SessionState, logger: Logger) {
     // All-time stats from storage files
     const allTime = await loadAllSessionStats(logger)
 
+    const sessionUsage: SessionUsageTotals = {
+        costUsd: state.stats.costUsd || 0,
+        inputTokens: state.stats.inputTokens || 0,
+        outputTokens: state.stats.outputTokens || 0,
+        reasoningTokens: state.stats.reasoningTokens || 0,
+        cacheReadTokens: state.stats.cacheReadTokens || 0,
+        cacheWriteTokens: state.stats.cacheWriteTokens || 0,
+        requestCount: state.stats.requestCount || 0,
+    }
+
+    const sessionReQueries = countActiveReQueries(state)
+
     return {
         sessionTokens,
         sessionSummaryTokens,
         sessionTools,
         sessionMessages,
         sessionDurationMs,
+        sessionUsage,
+        sessionReQueries,
         allTime,
     }
 }
