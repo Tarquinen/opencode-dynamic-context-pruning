@@ -91,7 +91,7 @@ export const deduplicate = (
     }
 }
 
-function createToolSignature(tool: string, parameters?: any): string {
+export function createToolSignature(tool: string, parameters?: any): string {
     if (!parameters) {
         return tool
     }

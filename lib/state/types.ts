@@ -22,6 +22,14 @@ export interface ToolParameterEntry {
 export interface SessionStats {
     pruneTokenCounter: number
     totalPruneTokens: number
+    // Cost & efficiency metrics (provider-reported USD, accumulated per session).
+    costUsd: number
+    inputTokens: number
+    outputTokens: number
+    reasoningTokens: number
+    cacheReadTokens: number
+    cacheWriteTokens: number
+    requestCount: number
 }
 
 export interface PrunedMessageEntry {
@@ -59,6 +67,10 @@ export interface CompressionBlock {
     deactivatedAt?: number
     deactivatedByBlockId?: number
     summary: string
+    // Tool call IDs made AFTER this block's tools that re-ran an identical
+    // tool call behind it (the model re-reading what compression covered).
+    // Absent in older persisted state.
+    reQueryToolIds?: string[]
 }
 
 export interface PruneMessagesState {

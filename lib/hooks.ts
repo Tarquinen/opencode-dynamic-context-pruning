@@ -23,6 +23,7 @@ import {
     resolveCompressionDuration,
 } from "./compress/timing"
 import { filterMessages, filterMessagesInPlace } from "./messages/shape"
+import { applySessionUsage, detectReQueries } from "./cost-metrics"
 import {
     applyPendingManualTrigger,
     handleContextCommand,
@@ -31,6 +32,7 @@ import {
     handleManualToggleCommand,
     handleManualTriggerCommand,
     handleRecompressCommand,
+    handleReadCommand,
     handleStatsCommand,
     handleSweepCommand,
 } from "./commands"
@@ -136,6 +138,12 @@ export function createChatMessageTransformHandler(
         syncCompressionBlocks(state, logger, output.messages)
         syncToolCache(state, config, logger, output.messages)
         buildToolIdList(state, output.messages)
+        applySessionUsage(state, output.messages)
+        if (detectReQueries(state, logger) > 0) {
+            saveSessionState(state, logger).catch((error: any) => {
+                logger.warn("Failed to persist re-query metrics", { error: error?.message })
+            })
+        }
         prune(state, logger, config, output.messages)
         await injectExtendedSubAgentResults(
             client,
@@ -277,6 +285,14 @@ export function createCommandExecuteHandler(
 
             if (subcommand === "recompress") {
                 await handleRecompressCommand({
+                    ...commandCtx,
+                    args: subArgs,
+                })
+                return
+            }
+
+            if (subcommand === "read") {
+                await handleReadCommand({
                     ...commandCtx,
                     args: subArgs,
                 })

@@ -7,5 +7,6 @@ export {
     handleManualTriggerCommand,
 } from "./manual"
 export { handleRecompressCommand } from "./recompress"
+export { handleReadCommand, peekBlockOriginals } from "./read-original"
 export { handleStatsCommand } from "./stats"
 export { handleSweepCommand } from "./sweep"

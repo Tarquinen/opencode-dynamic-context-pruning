@@ -45,6 +45,10 @@ DCP supports two compression modes:
 
 In `range` mode, when a new compression overlaps an earlier one, the earlier summary is nested inside the new one so information is preserved through layers of compression rather than diluted away. In both modes, protected tool outputs (such as subagents and skills) and protected file patterns are kept in compression summaries, ensuring that the most important information is never lost. You can also enable `protectUserMessages` to preserve your messages verbatim during compression, though note that large prompts (e.g. copy-pasting log files in the prompt) will then never be compressed away.
 
+### Read Originals
+
+When a summary turns out to be too coarse, the `read_original` tool lets the model peek at a compressed block's raw messages **without** decompressing it. The peek is bounded by a token budget (default 4000, max 20000, newest messages that fit) and includes tool calls with input/output snippets. The block stays compressed — no state is changed, so the peek cannot accidentally re-inflate the context. The same capability is available to operators as the `/dcp read <n> [maxTokens]` command.
+
 ### Deduplication
 
 Identifies repeated tool calls (same tool, same arguments) and keeps only the most recent output. Recalculated when the compress tool runs, so prompt cache is only impacted alongside compression.
@@ -191,6 +195,7 @@ DCP provides a TUI panel and one prompt-producing slash command:
 
 - `/dcp` — Opens the DCP panel with context, stats, and manual-mode controls.
 - `/dcp-compress [focus]` — Asks the model to run one compression pass. Optional focus text directs what content to compress, following the active `compress.mode`.
+- `/dcp read <n> [maxTokens]` — Peeks at a compression's original messages within a token budget (default 4000, newest first) without decompressing; the block stays compressed.
 
 ### Prompt Overrides
 
@@ -219,6 +224,10 @@ By default, these tools are always protected from pruning:
 The `protectedTools` arrays in `commands` and `strategies` add to this default list.
 
 For the `compress` tool, `compress.protectedTools` ensures specific tool outputs are appended to the compressed summary. By default it includes `task`, `skill`, `todowrite`, and `todoread`.
+
+### Cost & Usage Metrics
+
+`/dcp stats` and the TUI stats panel also report the session's provider-reported cost (USD) and token breakdown (input, output, reasoning, cache read/write), plus all-time cost across persisted DCP sessions. They count **re-queries** too: tool calls that re-run an identical tool invocation that sits behind an active compression block. A rising re-query count is a signal that the model is re-reading content the summary dropped — useful for judging whether compression is actually helping or just trading tokens for re-work.
 
 ## Impact on Prompt Caching
 

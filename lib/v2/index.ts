@@ -3,7 +3,11 @@ import { tool, type ToolDefinition } from "@opencode-ai/plugin"
 import { getConfig } from "../config"
 import { Logger } from "../logger"
 import { PromptStore } from "../prompts/store"
-import { createCompressMessageTool, createCompressRangeTool } from "../compress"
+import {
+    createCompressMessageTool,
+    createCompressRangeTool,
+    createReadOriginalTool,
+} from "../compress"
 import { attachCompressionDuration } from "../compress/state"
 import { createCommandExecuteHandler, createSystemPromptHandler } from "../hooks"
 import {
@@ -32,6 +36,7 @@ import { matchesGlob } from "../protected-patterns"
 import { history, project } from "./messages"
 import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
+import { applySessionUsage } from "../cost-metrics"
 import { rpc } from "./rpc"
 
 // Extension point for future model-invisible V2 reports. Never use synthetic()
@@ -273,7 +278,10 @@ export async function setup(ctx: Plugin.Context) {
                 ? createCompressMessageTool
                 : createCompressRangeTool)({ client, state, logger, config, prompts })
         const definition = define(createSessionState("compact"))
-        await ctx.tool.transform((editor) =>
+        const defineRead = (state: SessionState): ToolDefinition =>
+            createReadOriginalTool({ client, state, logger, config, prompts })
+        const readDefinition = defineRead(createSessionState("compact"))
+        await ctx.tool.transform((editor) => {
             editor.add({
                 name: "compress",
                 description: definition.description,
@@ -328,8 +336,32 @@ export async function setup(ctx: Plugin.Context) {
                         // public return type also permits unrelated attachment results.
                         return { content: content as string }
                     }),
-            }),
-        )
+            })
+            editor.add({
+                name: "read_original",
+                description: readDefinition.description,
+                input: tool.schema.object(readDefinition.args),
+                options: { codemode: false },
+                execute: (input, context) =>
+                    serial(context.sessionID, async () => {
+                        const { state } = await load(context.sessionID, context.agent)
+                        const legacy = defineRead(state)
+                        const content = await legacy.execute(input, {
+                            sessionID: context.sessionID,
+                            messageID: context.messageID,
+                            callID: context.id,
+                            agent: context.agent,
+                            directory: ctx.location.directory,
+                            worktree: ctx.location.directory,
+                            abort: new AbortController().signal,
+                            ask: async () => {},
+                            metadata: () => {},
+                        } as Parameters<typeof legacy.execute>[1])
+                        // read_original is pure read: no duration, no save, no permission ask.
+                        return { content: content as string }
+                    }),
+            })
+        })
     }
     if (config.commands.enabled)
         await ctx.command.transform((editor) => {
@@ -385,6 +417,7 @@ export async function setup(ctx: Plugin.Context) {
             serial(sessionID, async () => {
                 const { state, messages } = await load(sessionID)
                 syncCompressionBlocks(state, logger, messages)
+                applySessionUsage(state, messages)
                 return {
                     manualMode: !!state.manualMode,
                     canCompress:
