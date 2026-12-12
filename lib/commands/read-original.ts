@@ -163,6 +163,16 @@ export function peekBlockOriginals(
     }
 }
 
+export function parseBlockRefLoose(ref: string): number | null {
+    const normalized = ref.trim().toLowerCase()
+    let blockRef: number | null = parseBlockRef(normalized) ?? parseBlockRef(normalized, "compact")
+    if (blockRef === null && /^[1-9]\d*$/.test(normalized)) {
+        const parsed = Number.parseInt(normalized, 10)
+        blockRef = Number.isInteger(parsed) && parsed > 0 ? parsed : null
+    }
+    return blockRef
+}
+
 export async function handleReadCommand(ctx: ReadCommandContext): Promise<void> {
     const { client, state, logger, sessionId, messages, args } = ctx
 
@@ -180,15 +190,7 @@ export async function handleReadCommand(ctx: ReadCommandContext): Promise<void> 
     }
 
     const ref = args[0]
-    const normalized = ref?.trim().toLowerCase() ?? ""
-    let blockRef: number | null =
-        normalized !== ""
-            ? (parseBlockRef(normalized) ?? parseBlockRef(normalized, "compact"))
-            : null
-    if (blockRef === null && /^[1-9]\d*$/.test(normalized)) {
-        const parsed = Number.parseInt(normalized, 10)
-        blockRef = Number.isInteger(parsed) && parsed > 0 ? parsed : null
-    }
+    const blockRef = ref !== undefined ? parseBlockRefLoose(ref) : null
 
     syncCompressionBlocks(state, logger, messages)
 

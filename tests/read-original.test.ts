@@ -4,9 +4,21 @@
 // ============================================
 import assert from "node:assert/strict"
 import test from "node:test"
+import { join } from "node:path"
+import { tmpdir } from "node:os"
+import { mkdirSync } from "node:fs"
 import { Logger } from "../lib/logger"
 import { createSessionState, type WithParts, type CompressionBlock } from "../lib/state"
+import type { PluginConfig } from "../lib/config"
 import { handleReadCommand, peekBlockOriginals } from "../lib/commands/read-original"
+import { createReadOriginalTool } from "../lib/compress/read-original"
+
+const testDataHome = join(tmpdir(), `opencode-dcp-read-tests-${process.pid}`)
+const testConfigHome = join(tmpdir(), `opencode-dcp-read-config-${process.pid}`)
+process.env.XDG_DATA_HOME = testDataHome
+process.env.XDG_CONFIG_HOME = testConfigHome
+mkdirSync(testDataHome, { recursive: true })
+mkdirSync(testConfigHome, { recursive: true })
 
 const logger = new Logger(false)
 
@@ -242,4 +254,132 @@ test("handleReadCommand rejects unknown blocks and bad arguments", async () => {
 
     await handleReadCommand(readContext(client, ["1", "100", "extra"], true).ctx)
     assert.ok(calls[2].body.parts[0].text.includes("Invalid arguments"))
+})
+
+function buildToolConfig(): PluginConfig {
+    return {
+        enabled: true,
+        debug: false,
+        pruneNotification: "off",
+        pruneNotificationType: "chat",
+        commands: {
+            enabled: true,
+            protectedTools: [],
+        },
+        manualMode: {
+            enabled: false,
+            automaticStrategies: true,
+        },
+        turnProtection: {
+            enabled: false,
+            turns: 4,
+        },
+        experimental: {
+            allowSubAgents: true,
+            customPrompts: false,
+        },
+        protectedFilePatterns: [],
+        compress: {
+            mode: "range",
+            permission: "allow",
+            showCompression: false,
+            maxContextLimit: 150000,
+            minContextLimit: 50000,
+            nudgeFrequency: 5,
+            iterationNudgeThreshold: 15,
+            nudgeForce: "soft",
+            protectedTools: [],
+            protectTags: false,
+            protectUserMessages: false,
+        },
+        strategies: {
+            deduplication: {
+                enabled: true,
+                protectedTools: [],
+            },
+            purgeErrors: {
+                enabled: true,
+                turns: 4,
+                protectedTools: [],
+            },
+        },
+    }
+}
+
+function makeToolContext(withCompressMessage: boolean, sessionID: string = "ses_read") {
+    const state = createSessionState()
+    // Pre-seeding state.sessionId makes ensureSessionInitialized short-circuit
+    // (no reset, no store read), so the manually-added block survives.
+    state.sessionId = sessionID
+    const messages: WithParts[] = [
+        userMessage("m1", "first question about the database schema"),
+        assistantWithTool("m2", "let me check the migrations"),
+        userMessage("m3", "now fix the auth middleware"),
+    ]
+    if (withCompressMessage) {
+        messages.push(compressMessage("msg-compress-1"))
+    }
+    const block = createRangeBlock(1, ["m1", "m2", "m3"])
+    state.prune.messages.blocksById.set(1, block)
+    state.prune.messages.activeBlockIds.add(1)
+
+    const ctx = {
+        client: {
+            session: {
+                messages: async () => ({ data: messages }),
+                get: async () => ({ data: {} }),
+            },
+        },
+        state,
+        logger,
+        config: buildToolConfig(),
+        prompts: {
+            reload() {},
+            getRuntimePrompts() {
+                return { compressRange: "", compressMessage: "" }
+            },
+        },
+    }
+    return {
+        state,
+        block,
+        run: async (args: unknown, toolSessionID?: string) =>
+            await createReadOriginalTool(ctx as any).execute(args, {
+                ask: async () => {},
+                metadata: () => {},
+                sessionID: toolSessionID ?? sessionID,
+                messageID: "msg-read",
+            } as any),
+    }
+}
+
+test("read_original tool peeks without changing block state", async () => {
+    const { block, run } = makeToolContext(true)
+
+    const result = await run({ block: "b1", maxTokens: 4000 })
+
+    assert.ok(result.includes("Peeked Compression #1"))
+    assert.ok(result.includes("first question"))
+    assert.ok(result.includes("now fix the auth middleware"))
+    // pure read: block stays active, no re-query bookkeeping
+    assert.equal(block.active, true)
+    assert.equal(block.reQueryToolIds, undefined)
+})
+
+test("read_original tool honors the token budget (newest fit)", async () => {
+    const { run } = makeToolContext(true)
+
+    const result = await run({ block: "1", maxTokens: 5 })
+    assert.ok(result.includes("now fix the auth middleware"))
+    assert.ok(!result.includes("first question"))
+})
+
+test("read_original tool reports unknown and inactive blocks", async () => {
+    const { run } = makeToolContext(true)
+    const missing = await run({ block: "b99" })
+    assert.ok(missing.includes("Compression 99 does not exist"))
+
+    const inactive = makeToolContext(false)
+    const inactiveResult = await inactive.run({ block: "1" })
+    assert.ok(inactiveResult.includes("is not active"))
 })

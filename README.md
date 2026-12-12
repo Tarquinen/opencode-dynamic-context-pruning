@@ -45,6 +45,10 @@ DCP supports two compression modes:
 
 In `range` mode, when a new compression overlaps an earlier one, the earlier summary is nested inside the new one so information is preserved through layers of compression rather than diluted away. In both modes, protected tool outputs (such as subagents and skills) and protected file patterns are kept in compression summaries, ensuring that the most important information is never lost. You can also enable `protectUserMessages` to preserve your messages verbatim during compression, though note that large prompts (e.g. copy-pasting log files in the prompt) will then never be compressed away.
 
+### Read Originals
+
+When a summary turns out to be too coarse, the `read_original` tool lets the model peek at a compressed block's raw messages **without** decompressing it. The peek is bounded by a token budget (default 4000, max 20000, newest messages that fit) and includes tool calls with input/output snippets. The block stays compressed — no state is changed, so the peek cannot accidentally re-inflate the context. The same capability is available to operators as the `/dcp read <n> [maxTokens]` command.
+
 ### Deduplication
 
 Identifies repeated tool calls (same tool, same arguments) and keeps only the most recent output. Recalculated when the compress tool runs, so prompt cache is only impacted alongside compression.
