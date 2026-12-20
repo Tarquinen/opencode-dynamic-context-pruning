@@ -47,7 +47,8 @@ test("compaction replays existing nudges without changing the cached prefix or a
     ] as WithParts[]
     const primary = structuredClone(raw)
     injectCompressNudges(state, config, logger, primary, prompts)
-    assert.match(JSON.stringify(primary), /NUDGE_KEEP/)
+    assert.doesNotMatch(JSON.stringify(primary), /NUDGE_KEEP/)
+    assert.match(state.systemPromptNudge?.text ?? "", /NUDGE_KEEP/)
     const anchors = structuredClone(state.nudges)
     const compact = structuredClone([
         ...raw,
@@ -56,5 +57,6 @@ test("compaction replays existing nudges without changing the cached prefix or a
     injectCompressNudges(state, config, logger, compact, prompts, undefined, false)
     assert.deepEqual(compact.slice(0, raw.length), primary)
     assert.deepEqual(state.nudges, anchors)
-    assert.doesNotMatch(JSON.stringify(compact.at(-1)), /NUDGE_KEEP/)
+    assert.match(state.systemPromptNudge?.text ?? "", /NUDGE_KEEP/)
+    assert.doesNotMatch(JSON.stringify(compact), /NUDGE_KEEP/)
 })

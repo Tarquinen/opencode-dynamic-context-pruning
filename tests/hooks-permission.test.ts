@@ -153,6 +153,110 @@ test("system prompt handler injects nudges for main session with bundled interna
     assert.match(output.system[output.system.length - 1], /DCP-RUNTIME-PROMPT/)
 })
 
+test("system prompt handler appends pending nudge to the system prompt", async () => {
+    const state = createSessionState()
+    state.systemPromptNudge = {
+        sessionId: "session-1",
+        text: "<dcp-system-reminder>Pending nudge</dcp-system-reminder>",
+    }
+    const handler = createSystemPromptHandler(
+        state,
+        new Logger(false),
+        buildConfig("allow"),
+        buildPromptStore(),
+    )
+    const output = { system: ["Base system prompt"] }
+
+    await handler(
+        {
+            sessionID: "session-1",
+            model: { limit: { context: 200000 } },
+        } as any,
+        output,
+    )
+
+    assert.match(output.system[output.system.length - 1], /DCP-RUNTIME-PROMPT/)
+    assert.match(output.system[output.system.length - 1], /Pending nudge/)
+})
+
+test("system prompt handler only appends a nudge matching the request session", async () => {
+    const state = createSessionState()
+    state.systemPromptNudge = {
+        sessionId: "session-2",
+        text: "<dcp-system-reminder>Other session nudge</dcp-system-reminder>",
+    }
+    const handler = createSystemPromptHandler(
+        state,
+        new Logger(false),
+        buildConfig("allow"),
+        buildPromptStore(),
+    )
+    const output = { system: ["Base system prompt"] }
+
+    await handler(
+        {
+            sessionID: "session-1",
+            model: { limit: { context: 200000 } },
+        } as any,
+        output,
+    )
+
+    assert.doesNotMatch(output.system.join("\n"), /Other session nudge/)
+    assert.equal(state.systemPromptNudge, null)
+})
+
+test("system prompt handler consumes pending nudge after appending", async () => {
+    const state = createSessionState()
+    state.systemPromptNudge = {
+        sessionId: "session-1",
+        text: "<dcp-system-reminder>Pending nudge</dcp-system-reminder>",
+    }
+    const handler = createSystemPromptHandler(
+        state,
+        new Logger(false),
+        buildConfig("allow"),
+        buildPromptStore(),
+    )
+    const output = { system: ["Base system prompt"] }
+
+    await handler(
+        {
+            sessionID: "session-1",
+            model: { limit: { context: 200000 } },
+        } as any,
+        output,
+    )
+
+    assert.match(output.system[output.system.length - 1], /Pending nudge/)
+    assert.equal(state.systemPromptNudge, null)
+})
+
+test("system prompt handler drops pending nudge when compression is denied", async () => {
+    const state = createSessionState()
+    state.systemPromptNudge = {
+        sessionId: "session-1",
+        text: "<dcp-system-reminder>Pending nudge</dcp-system-reminder>",
+    }
+    const handler = createSystemPromptHandler(
+        state,
+        new Logger(false),
+        buildConfig("deny"),
+        buildPromptStore(),
+    )
+    const output = { system: ["Base system prompt"] }
+
+    await handler(
+        {
+            sessionID: "session-1",
+            model: { limit: { context: 200000 } },
+        } as any,
+        output,
+    )
+
+    assert.equal(state.systemPromptNudge, null)
+    assert.doesNotMatch(output.system.join("\n"), /Pending nudge/)
+})
+
 test("system prompt handler skips injection for internal agent calls", async () => {
     const state = createSessionState()
     const handler = createSystemPromptHandler(

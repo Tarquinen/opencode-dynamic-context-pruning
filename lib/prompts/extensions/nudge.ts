@@ -16,13 +16,11 @@ export function buildCompressedBlockGuidance(state: SessionState): string {
     ].join("\n")
 }
 
-export function renderMessagePriorityGuidance(priorityLabel: string, refs: string[]): string {
-    const refList = refs.length > 0 ? refs.join(", ") : "none"
-
+export function renderMessagePriorityGuidance(priority: string): string {
     return [
         "Message priority context:",
         "- Higher-priority older messages consume more context and should be compressed right away if it is safe to do so.",
-        `- ${priorityLabel}-priority message IDs before this point: ${refList}`,
+        `- Messages whose dcp-message-id tag has priority="${priority}" are the best compression targets.`,
     ].join("\n")
 }
 

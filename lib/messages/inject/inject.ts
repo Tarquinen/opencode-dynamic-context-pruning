@@ -39,11 +39,8 @@ export const injectCompressNudges = (
     compressionPriorities?: CompressionPriorityMap,
     createAnchors = true,
 ): void => {
-    if (compressPermission(state, config) === "deny") {
-        return
-    }
-
-    if (state.manualMode) {
+    if (compressPermission(state, config) === "deny" || state.manualMode) {
+        state.systemPromptNudge = null
         return
     }
 
@@ -59,6 +56,7 @@ export const injectCompressNudges = (
         state.nudges.contextLimitAnchors.clear()
         state.nudges.turnNudgeAnchors.clear()
         state.nudges.iterationNudgeAnchors.clear()
+        state.systemPromptNudge = null
         void saveSessionState(state, logger)
         return
     }
