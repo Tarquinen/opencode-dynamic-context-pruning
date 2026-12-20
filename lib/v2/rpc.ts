@@ -28,6 +28,22 @@ const context = z.object({
     total: z.number(),
 })
 
+const notification = z.object({
+    sessionID: z.string().optional(),
+    title: z.string().optional(),
+    message: z.string(),
+    variant: z.enum(["info", "success", "warning", "error"]).optional(),
+    duration: z.number().optional(),
+})
+
+export interface NotifyPayload {
+    sessionID?: string
+    title?: string
+    message: string
+    variant?: "info" | "success" | "warning" | "error"
+    duration?: number
+}
+
 export const rpc = {
     id: "dcp",
     methods: {
@@ -44,5 +60,8 @@ export const rpc = {
         },
         manual: { input: session.extend({ enabled: z.boolean() }), output: z.object({}) },
     },
-    events: {},
+    events: {
+        panel: { schema: z.object({ sessionID: z.string() }) },
+        notify: { schema: notification },
+    },
 } as const

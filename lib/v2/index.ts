@@ -32,13 +32,10 @@ import { matchesGlob } from "../protected-patterns"
 import { history, project } from "./messages"
 import { analyzeContextTokens } from "../commands/context"
 import { buildStatsReport } from "../commands/stats"
-import { rpc } from "./rpc"
+import { rpc, type NotifyPayload } from "./rpc"
+import { report } from "./report"
 
-// Extension point for future model-invisible V2 reports. Never use synthetic()
-// here: its text would enter the model's context, unlike V1 ignored messages.
-export async function report(logger: Logger, text: string, sessionID?: string) {
-    logger.debug("V2 report (display pending)", { sessionID, text })
-}
+export { report }
 
 export async function setup(ctx: Plugin.Context) {
     const warnings = {
@@ -92,6 +89,9 @@ export async function setup(ctx: Plugin.Context) {
         return pending
     }
 
+    let notify: ((payload: NotifyPayload) => Promise<void>) | null = null
+    let emitPanel: ((sessionID: string) => Promise<void>) | null = null
+
     const client = {
         session: {
             get: async ({ path }: { path: { id: string } }) => ({
@@ -108,11 +108,18 @@ export async function setup(ctx: Plugin.Context) {
                 path: { id: string }
                 body: { parts: Array<{ text: string }> }
             }) =>
-                report(logger, input.body.parts.map((part) => part.text).join("\n"), input.path.id),
+                report(
+                    logger,
+                    input.body.parts.map((part) => part.text).join("\n"),
+                    input.path.id,
+                    undefined,
+                    notify,
+                ),
         },
         tui: {
-            showToast: async (input: { body: { message: string } }) =>
-                report(logger, input.body.message),
+            showToast: async (input: {
+                body: Pick<NotifyPayload, "title" | "message" | "variant" | "duration">
+            }) => report(logger, input.body.message, undefined, input.body, notify),
         },
     }
 
@@ -336,8 +343,15 @@ export async function setup(ctx: Plugin.Context) {
             for (const name of ["dcp", "dcp-compress"])
                 editor.add({
                     name,
-                    description: name === "dcp" ? "DCP commands" : "Trigger DCP manual compression",
+                    description:
+                        name === "dcp"
+                            ? "Open the DCP panel or run DCP commands"
+                            : "Trigger DCP manual compression",
                     execute: async (invocation) => {
+                        if (name === "dcp" && !invocation.prompt.text.trim()) {
+                            await emitPanel?.(invocation.sessionID)
+                            return
+                        }
                         const prompt = await serial(invocation.sessionID, async () => {
                             const { state } = await load(invocation.sessionID)
                             const permission =
@@ -379,7 +393,7 @@ export async function setup(ctx: Plugin.Context) {
                     },
                 })
         })
-    await ctx.rpc.register(rpc, {
+    const registration = await ctx.rpc.register(rpc, {
         status: async () => ({ enabled: config.commands.enabled }),
         snapshot: ({ sessionID }) =>
             serial(sessionID, async () => {
@@ -403,6 +417,8 @@ export async function setup(ctx: Plugin.Context) {
             }),
     })
     logger.info("DCP V2 initialized")
+    notify = (payload) => registration.events.emit("notify", payload)
+    emitPanel = (sessionID) => registration.events.emit("panel", { sessionID })
     return () => {
         sessions.clear()
         limits.clear()

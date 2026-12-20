@@ -19,8 +19,9 @@ export async function setup(ctx: Plugin.Context) {
         ui: { dialog: { clear: () => ctx.ui.dialog.clear() } },
     }
     function show(render: Parameters<typeof ctx.ui.dialog.show>[0]) {
-        ctx.ui.dialog.set({ size: "xlarge" })
+        // show() replaces the dialog with default size "medium"; resize afterwards.
         ctx.ui.dialog.show(render)
+        ctx.ui.dialog.set({ size: "xlarge" })
     }
     async function open(page: "panel" | "context" | "stats" = "panel") {
         const route = ctx.ui.router.current()
@@ -79,6 +80,24 @@ export async function setup(ctx: Plugin.Context) {
                   : String(cause)
         show(() => <StatusDialog api={api} title="DCP" eyebrow="DCP Error" message={message} />)
     }
+    // `/dcp` is a server command; the server emits `panel` for a bare invocation.
+    // Keeping a TUI slash command as well would list `/dcp` twice in prompt autocomplete.
+    const unsubscribers = [
+        client.events.on("panel", (event) => {
+            const route = ctx.ui.router.current()
+            if (route.type !== "session" || route.sessionID !== event.data.sessionID) return
+            void open()
+        }),
+        client.events.on("notify", (event) => {
+            const notification = event.data
+            ctx.ui.toast.show({
+                title: notification.title,
+                message: notification.message,
+                variant: notification.variant,
+                duration: notification.duration,
+            })
+        }),
+    ]
     ctx.ui.slot({
         append: "app",
         render() {
@@ -91,25 +110,14 @@ export async function setup(ctx: Plugin.Context) {
                         description: "Open DCP panel",
                         group: "DCP",
                         palette: true,
-                        slash: { name: "dcp", arguments: true },
-                        run: async (input) => {
-                            if (!input?.trim()) return open()
-                            const route = ctx.ui.router.current()
-                            if (route.type !== "session") return open()
-                            try {
-                                await ctx.client.session.command({
-                                    sessionID: route.sessionID,
-                                    name: "dcp",
-                                    text: input,
-                                })
-                            } catch (cause) {
-                                error(cause)
-                            }
-                        },
+                        run: () => open(),
                     },
                 ],
             }))
             return null
         },
     })
+    return () => {
+        for (const unsubscribe of unsubscribers) unsubscribe()
+    }
 }
