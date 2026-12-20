@@ -1,5 +1,5 @@
 import type { SessionState } from "../../state"
-import { formatBlockRef } from "../../message-ids"
+import { type IdFormat, formatBlockRef } from "../../message-ids"
 
 export function buildCompressedBlockGuidance(state: SessionState): string {
     const refs = Array.from(state.prune.messages.activeBlockIds)
@@ -16,11 +16,16 @@ export function buildCompressedBlockGuidance(state: SessionState): string {
     ].join("\n")
 }
 
-export function renderMessagePriorityGuidance(priority: string): string {
+export function renderMessagePriorityGuidance(priority: string, format: IdFormat = "xml"): string {
+    const target =
+        format === "compact"
+            ? `Messages whose ID shows the [${priority}] label are the best compression targets.`
+            : `Messages whose dcp-message-id tag has priority="${priority}" are the best compression targets.`
+
     return [
         "Message priority context:",
         "- Higher-priority older messages consume more context and should be compressed right away if it is safe to do so.",
-        `- Messages whose dcp-message-id tag has priority="${priority}" are the best compression targets.`,
+        `- ${target}`,
     ].join("\n")
 }
 

@@ -8,7 +8,16 @@ import { panelTheme } from "./theme"
 export async function setup(ctx: Plugin.Context) {
     const client = ctx.client.rpc(rpc)
     const options = () => ({ location: ctx.location ?? ctx.data.location.default() })
-    if (!(await client.status({}, options())).enabled) return
+    async function commandsEnabled() {
+        try {
+            return (await client.status({}, options())).enabled
+        } catch {
+            // A live plugin reload can reconcile the TUI before the server
+            // registers this RPC; keep the UI registered for when it is ready.
+            return true
+        }
+    }
+    if (!(await commandsEnabled())) return
     const api: ViewApi = {
         renderer: ctx.renderer,
         theme: {
@@ -90,12 +99,14 @@ export async function setup(ctx: Plugin.Context) {
         }),
         client.events.on("notify", (event) => {
             const notification = event.data
-            ctx.ui.toast.show({
+            const options: Parameters<typeof ctx.ui.toast.show>[0] & { sessionID?: string } = {
                 title: notification.title,
                 message: notification.message,
                 variant: notification.variant,
                 duration: notification.duration,
-            })
+                sessionID: notification.sessionID,
+            }
+            ctx.ui.toast.show(options)
         }),
     ]
     ctx.ui.slot({

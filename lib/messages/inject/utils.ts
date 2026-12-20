@@ -184,12 +184,13 @@ export function addAnchor(
 
 function buildMessagePriorityGuidance(
     compressionPriorities: CompressionPriorityMap | undefined,
+    format: SessionState["idFormat"],
 ): string {
     if (!compressionPriorities || compressionPriorities.size === 0) {
         return ""
     }
 
-    return renderMessagePriorityGuidance(MESSAGE_MODE_NUDGE_PRIORITY)
+    return renderMessagePriorityGuidance(MESSAGE_MODE_NUDGE_PRIORITY, format)
 }
 
 function collectAnchoredMessages(
@@ -270,7 +271,7 @@ export function applyAnchoredNudges(
     // cached prefix, so per-anchor message ID lists would invalidate it on every nudge.
     const guidance =
         config.compress.mode === "message"
-            ? buildMessagePriorityGuidance(compressionPriorities)
+            ? buildMessagePriorityGuidance(compressionPriorities, state.idFormat)
             : buildCompressedBlockGuidance(state)
     const candidates = [
         buildAnchoredNudge(

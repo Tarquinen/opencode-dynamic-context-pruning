@@ -496,6 +496,45 @@ test("message-mode nudges collapse to one stable guidance block for multiple anc
     assert.doesNotMatch(systemPromptNudge, /m000[1-4]/)
 })
 
+test("message-mode nudges describe compact priority labels in compact format", () => {
+    const sessionID = "ses_message_priority_compact_nudge"
+    const messages: WithParts[] = [
+        buildMessage("msg-user-1", "user", sessionID, repeatedWord("alpha", 6000), 1),
+        buildMessage("msg-assistant-1", "assistant", sessionID, repeatedWord("beta", 6000), 2),
+        buildMessage("msg-user-2", "user", sessionID, repeatedWord("gamma", 6000), 3),
+    ]
+    const state = createSessionState("compact")
+    const config = buildConfig()
+
+    assignMessageRefs(state, messages)
+    state.prune.messages.byMessageId.set("msg-assistant-1", {
+        tokenCount: 999,
+        allBlockIds: [1],
+        activeBlockIds: [1],
+    })
+    state.nudges.contextLimitAnchors.add("msg-user-2")
+
+    const compressionPriorities = buildPriorityMap(config, state, messages)
+    applyAnchoredNudges(
+        state,
+        config,
+        messages,
+        {
+            system: "",
+            compressRange: "",
+            compressMessage: "",
+            contextLimitNudge: "<dcp-system-reminder>Base context nudge</dcp-system-reminder>",
+            turnNudge: "<dcp-system-reminder>Base turn nudge</dcp-system-reminder>",
+            iterationNudge: "<dcp-system-reminder>Base iteration nudge</dcp-system-reminder>",
+        },
+        compressionPriorities,
+    )
+
+    const systemPromptNudge = state.systemPromptNudge?.text ?? ""
+    assert.match(systemPromptNudge, /Messages whose ID shows the \[high\] label/)
+    assert.doesNotMatch(systemPromptNudge, /dcp-message-id/)
+})
+
 test("range-mode nudges go to the system prompt and leave tool parts untouched", () => {
     const sessionID = "ses_range_nudge_injection"
     const messages: WithParts[] = [
