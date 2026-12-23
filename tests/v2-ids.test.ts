@@ -19,8 +19,12 @@ const { createSessionState, resetSessionState, ensureSessionInitialized } =
 const { assignMessageRefs, formatMessageRef, parseBoundaryId } = await import("../lib/message-ids")
 const { injectMessageIds, buildPriorityMap, prune, stripHallucinations } =
     await import("../lib/messages")
-const { stripHallucinationsFromString, cleanResponsesEvent, cleanResponsesStream } =
-    await import("../lib/messages/utils")
+const {
+    stripHallucinationsFromString,
+    cleanDeltaStream,
+    cleanResponsesEvent,
+    cleanResponsesStream,
+} = await import("../lib/messages/utils")
 const { PromptStore } = await import("../lib/prompts/store")
 const { buildCompressedBlockGuidance } = await import("../lib/prompts/extensions/nudge")
 const { createCompressRangeTool } = await import("../lib/compress/range")
@@ -175,6 +179,75 @@ test("V2 removes echoed tags from the end of a Responses reply", async () => {
         await new Response(cleanResponsesStream(body)).text(),
         `${delta}data: ${done("Hi")}\n\n`,
     )
+})
+
+test("V2 removes echoed tags from the end of a delta-only reply", async () => {
+    const chat = (delta: object, finish_reason: string | null = null) =>
+        `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason }] })}\n\n`
+    const anthropic = (event: { type: string; [key: string]: unknown }) =>
+        `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`
+    const formats = {
+        chat: {
+            delta: (content: string) => chat({ content }),
+            ends: [
+                chat({}, "stop") + "data: [DONE]\n\n",
+                chat({ tool_calls: [{ index: 0, id: "call" }] }) + chat({}, "tool_calls"),
+            ],
+        },
+        anthropic: {
+            delta: (text: string) =>
+                anthropic({
+                    type: "content_block_delta",
+                    index: 0,
+                    delta: { type: "text_delta", text },
+                }),
+            ends: [anthropic({ type: "content_block_stop", index: 0 })],
+        },
+    }
+    const clean = async (sse: string, size: number) => {
+        const bytes = new TextEncoder().encode(sse)
+        const body = new ReadableStream<Uint8Array>({
+            start(controller) {
+                for (let i = 0; i < bytes.length; i += size)
+                    controller.enqueue(bytes.slice(i, i + size))
+                controller.close()
+            },
+        })
+        return new Response(cleanDeltaStream(body)).text()
+    }
+    const read = (sse: string) =>
+        sse
+            .split("\n")
+            .filter((line) => line.startsWith("data: {"))
+            .map((line) => JSON.parse(line.slice(6)))
+            .map((event) => event.choices?.[0].delta.content ?? event.delta?.text ?? "")
+            .join("")
+
+    const reminder = "<dcp-system-reminder>\nActive blocks: 1 (@b1@)\n</dcp-system-reminder>"
+    const cases = [
+        [`See @7@ é.\n\n${reminder}\n@143@ [high]`, "See @7@ é."],
+        [`${reminder}\n\n@blocked@\n`, ""],
+        [`${reminder} then text`, `${reminder} then text`],
+        ["Mail a@b.com, x < y, <dcp-sys", "Mail a@b.com, x < y, <dcp-sys"],
+        ["Ends with spaces \n\n", "Ends with spaces \n\n"],
+        ["Bare @", "Bare @"],
+    ]
+    for (const [format, { delta, ends }] of Object.entries(formats))
+        for (const end of ends)
+            for (const [input, expected] of cases)
+                for (const step of [1, 7, 1000]) {
+                    let sse = ""
+                    for (let i = 0; i < input!.length; i += step)
+                        sse += delta(input!.slice(i, i + step))
+                    const output = await clean(sse + end, 11)
+                    assert.equal(read(output), expected, `${format} ${step}: ${input}`)
+                    assert.ok(output.endsWith(end), "events after the text are unchanged")
+                }
+
+    const plain = formats.chat.delta("Hello") + formats.chat.ends[0]
+    assert.equal(await clean(plain, 5), plain)
+    const truncated = formats.chat.delta("Cut @")
+    assert.equal(read(await clean(truncated, 5)), "Cut @")
 })
 
 test("V2 range compression resolves block IDs and expands nested placeholders", async () => {
