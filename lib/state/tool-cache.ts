@@ -19,6 +19,7 @@ export function syncToolCache(
         logger.info("Syncing tool parameters from OpenCode messages")
 
         let turnCounter = 0
+        const liveCallIds = new Set<string>()
 
         for (const msg of messages) {
             if (isMessageCompacted(state, msg)) {
@@ -35,6 +36,8 @@ export function syncToolCache(
                 if (part.type !== "tool" || !part.callID) {
                     continue
                 }
+
+                liveCallIds.add(part.callID)
 
                 const turnProtectionEnabled = config.turnProtection.enabled
                 const turnProtectionTurns = config.turnProtection.turns
@@ -71,7 +74,7 @@ export function syncToolCache(
         logger.info(
             `Synced cache - size: ${state.toolParameters.size}, currentTurn: ${state.currentTurn}`,
         )
-        trimToolParametersCache(state)
+        trimToolParametersCache(state, liveCallIds)
     } catch (error) {
         logger.warn("Failed to sync tool parameters from OpenCode", {
             error: error instanceof Error ? error.message : String(error),
@@ -81,19 +84,19 @@ export function syncToolCache(
 
 /**
  * Trim the tool parameters cache to prevent unbounded memory growth.
- * Uses FIFO eviction - removes oldest entries first.
+ * Removes the oldest entries first, but keeps every call still in the messages:
+ * the next sync would only add it back and count its tokens again.
  */
-export function trimToolParametersCache(state: SessionState): void {
-    if (state.toolParameters.size <= MAX_TOOL_CACHE_SIZE) {
-        return
-    }
+export function trimToolParametersCache(state: SessionState, liveCallIds: Set<string>): void {
+    let excess = state.toolParameters.size - MAX_TOOL_CACHE_SIZE
 
-    const keysToRemove = Array.from(state.toolParameters.keys()).slice(
-        0,
-        state.toolParameters.size - MAX_TOOL_CACHE_SIZE,
-    )
-
-    for (const key of keysToRemove) {
-        state.toolParameters.delete(key)
+    for (const callId of state.toolParameters.keys()) {
+        if (excess <= 0) {
+            return
+        }
+        if (!liveCallIds.has(callId)) {
+            state.toolParameters.delete(callId)
+            excess--
+        }
     }
 }
