@@ -26,7 +26,7 @@ import {
     stripHallucinations,
     syncCompressionBlocks,
 } from "../messages"
-import { cleanResponsesEvent, cleanResponsesStream } from "../messages/utils"
+import { cleanDeltaStream, cleanResponsesEvent, cleanResponsesStream } from "../messages/utils"
 import { countTokens } from "../token-utils"
 import { matchesGlob } from "../protected-patterns"
 import { history, project } from "./messages"
@@ -180,11 +180,16 @@ export async function setup(ctx: Plugin.Context) {
             limits.set(`${model.providerID}/${model.id}`, model.limit.context)
     })
     // Models echo DCP's tags at the end of their replies. V2 has no hook for finished text,
-    // so the reply is cleaned on the wire; only the Responses API sends it whole.
+    // so the reply is cleaned on the wire.
     await ctx.session.hook("http.response", (event) => {
         if (!event.response.body) return
-        if (!new URL(event.request.url).pathname.endsWith("/responses")) return
-        event.response = new Response(cleanResponsesStream(event.response.body), event.response)
+        const path = new URL(event.request.url).pathname
+        const clean = path.endsWith("/responses")
+            ? cleanResponsesStream
+            : path.endsWith("/chat/completions") || path.endsWith("/messages")
+              ? cleanDeltaStream
+              : undefined
+        if (clean) event.response = new Response(clean(event.response.body), event.response)
     })
     // experimental.ws.receive exists from OpenCode 2.0.6; the plugin types used here predate it.
     const sockets = ctx.session as unknown as {
