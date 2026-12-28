@@ -28,7 +28,8 @@ export interface ToolContext {
 export interface CompressRangeEntry {
     startId: string
     endId: string
-    summary: string
+    // Optional only in external-summarizer mode, where the plugin authors it.
+    summary?: string
 }
 
 export interface CompressRangeToolArgs {
@@ -39,7 +40,8 @@ export interface CompressRangeToolArgs {
 export interface CompressMessageEntry {
     messageId: string
     topic: string
-    summary: string
+    // Optional only in external-summarizer mode, where the plugin authors it.
+    summary?: string
 }
 
 export interface CompressMessageToolArgs {

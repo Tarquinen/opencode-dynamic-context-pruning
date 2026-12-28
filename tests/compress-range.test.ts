@@ -52,6 +52,7 @@ function buildConfig(): PluginConfig {
             protectedTools: [],
             protectTags: false,
             protectUserMessages: false,
+            summarizerTimeoutMs: 180000,
         },
         strategies: {
             deduplication: {
@@ -382,4 +383,242 @@ test("compress range mode rejects overlapping batched ranges", async () => {
     )
 
     assert.equal(state.prune.messages.blocksById.size, 0)
+})
+
+type FakeSummarize = (input: {
+    providerID: string
+    modelID: string
+    prompt: string
+    timeoutMs: number
+}) => Promise<string>
+
+function externalRangeTool(
+    state: ReturnType<typeof createSessionState>,
+    rawMessages: WithParts[],
+    summarize: FakeSummarize | undefined,
+    mutate?: (config: PluginConfig) => void,
+) {
+    const config = buildConfig()
+    config.compress.summarizerModel = "litellm/nemotron"
+    mutate?.(config)
+    return createCompressRangeTool({
+        client: {
+            session: {
+                messages: async () => ({ data: rawMessages }),
+                get: async () => ({ data: { parentID: null } }),
+            },
+        },
+        state,
+        logger: new Logger(false),
+        config,
+        prompts: {
+            reload() {},
+            getRuntimePrompts() {
+                return { compressRange: "", compressMessage: "" }
+            },
+        },
+        summarize,
+    } as any)
+}
+
+function rangeFixture(sessionID: string): WithParts[] {
+    return [
+        {
+            info: {
+                id: "msg-user-1",
+                role: "user",
+                sessionID,
+                agent: "assistant",
+                model: { providerID: "anthropic", modelID: "claude-test" },
+                time: { created: 1 },
+            } as WithParts["info"],
+            parts: [textPart("msg-user-1", sessionID, "part-1", "Investigate the issue")],
+        },
+        {
+            info: {
+                id: "msg-assistant-1",
+                role: "assistant",
+                sessionID,
+                agent: "assistant",
+                time: { created: 2 },
+            } as WithParts["info"],
+            parts: [textPart("msg-assistant-1", sessionID, "part-2", "I mapped the code path")],
+        },
+        {
+            info: {
+                id: "msg-user-2",
+                role: "user",
+                sessionID,
+                agent: "assistant",
+                model: { providerID: "anthropic", modelID: "claude-test" },
+                time: { created: 3 },
+            } as WithParts["info"],
+            parts: [textPart("msg-user-2", sessionID, "part-3", "Ship the fix")],
+        },
+    ]
+}
+
+const rangeToolCtx = (sessionID: string, messageID: string) => ({
+    ask: async () => {},
+    metadata: () => {},
+    sessionID,
+    messageID,
+})
+
+test("compress range tool advertises external summarizer mode only when enabled", () => {
+    const enabled = externalRangeTool(createSessionState(), [], async () => "x")
+    assert.match(enabled.description, /EXTERNAL SUMMARIZER ACTIVE/)
+    const content = (enabled.args as any).content
+    const summarySchema = content.element?.shape?.summary ?? content._def?.type?.shape?.summary
+    assert.equal(
+        typeof summarySchema?.isOptional === "function" ? summarySchema.isOptional() : true,
+        true,
+    )
+
+    const disabled = externalRangeTool(createSessionState(), [], undefined)
+    assert.doesNotMatch(disabled.description, /EXTERNAL SUMMARIZER ACTIVE/)
+})
+
+test("compress range with external summarizer stores the external summary", async () => {
+    const sessionID = `ses_range_external_${Date.now()}`
+    const rawMessages = rangeFixture(sessionID)
+    const state = createSessionState()
+    let seenPrompt = ""
+    const tool = externalRangeTool(state, rawMessages, async ({ prompt }) => {
+        seenPrompt = prompt
+        return "EXTERNAL RANGE SUMMARY"
+    })
+
+    const result = await tool.execute(
+        { topic: "External range", content: [{ startId: "m0001", endId: "m0002" }] },
+        rangeToolCtx(sessionID, "msg-compress-external"),
+    )
+
+    assert.equal(result, "Compressed 2 messages into [Compressed conversation section].")
+    const block = Array.from(state.prune.messages.blocksById.values())[0]
+    assert.match(block?.summary || "", /\[Compressed conversation section\]/)
+    assert.match(block?.summary || "", /EXTERNAL RANGE SUMMARY/)
+    assert.match(seenPrompt, /Investigate the issue/)
+    assert.match(seenPrompt, /I mapped the code path/)
+    assert.ok(!seenPrompt.includes("Ship the fix"))
+})
+
+test("compress range external result wins over a supplied summary", async () => {
+    const sessionID = `ses_range_external_wins_${Date.now()}`
+    const state = createSessionState()
+    const tool = externalRangeTool(state, rangeFixture(sessionID), async () => "EXTERNAL WINS")
+
+    await tool.execute(
+        {
+            topic: "External wins",
+            content: [{ startId: "m0001", endId: "m0002", summary: "SESSION MODEL TEXT" }],
+        },
+        rangeToolCtx(sessionID, "msg-compress-external-wins"),
+    )
+
+    const block = Array.from(state.prune.messages.blocksById.values())[0]
+    assert.match(block?.summary || "", /EXTERNAL WINS/)
+    assert.ok(!(block?.summary || "").includes("SESSION MODEL TEXT"))
+})
+
+test("compress range falls back to a supplied summary when the summarizer fails", async () => {
+    const sessionID = `ses_range_external_fallback_${Date.now()}`
+    const state = createSessionState()
+    const tool = externalRangeTool(state, rangeFixture(sessionID), async () => {
+        throw new Error("gateway down")
+    })
+
+    await tool.execute(
+        {
+            topic: "Fallback range",
+            content: [{ startId: "m0001", endId: "m0002", summary: "SESSION FALLBACK TEXT" }],
+        },
+        rangeToolCtx(sessionID, "msg-compress-external-fallback"),
+    )
+
+    const block = Array.from(state.prune.messages.blocksById.values())[0]
+    assert.match(block?.summary || "", /SESSION FALLBACK TEXT/)
+})
+
+test("compress range fails atomically when the summarizer fails without a fallback", async () => {
+    const sessionID = `ses_range_external_atomic_${Date.now()}`
+    const state = createSessionState()
+    // Simulate the already-initialized session of the real flow, where a
+    // manual trigger set compress-pending during a message transform.
+    state.sessionId = sessionID
+    state.manualMode = "compress-pending"
+    const tool = externalRangeTool(state, rangeFixture(sessionID), async () => {
+        throw new Error("gateway down")
+    })
+
+    await assert.rejects(
+        tool.execute(
+            { topic: "Atomic range", content: [{ startId: "m0001", endId: "m0002" }] },
+            rangeToolCtx(sessionID, "msg-compress-external-atomic"),
+        ),
+        /litellm\/nemotron.*gateway down/,
+    )
+    assert.equal(state.prune.messages.blocksById.size, 0)
+    assert.equal(state.manualMode, "compress-pending")
+})
+
+test("compress range external summaries still receive protected prompt info", async () => {
+    const sessionID = `ses_range_external_protect_${Date.now()}`
+    const rawMessages = rangeFixture(sessionID)
+    ;(rawMessages[0]?.parts[0] as any).text =
+        "Investigate. <protect>Keep this exact note.</protect>"
+    const state = createSessionState()
+    const tool = externalRangeTool(
+        state,
+        rawMessages,
+        async () => "EXTERNAL PROTECTED",
+        (config) => {
+            config.compress.protectTags = true
+        },
+    )
+
+    await tool.execute(
+        { topic: "External protected", content: [{ startId: "m0001", endId: "m0002" }] },
+        rangeToolCtx(sessionID, "msg-compress-external-protect"),
+    )
+
+    const block = Array.from(state.prune.messages.blocksById.values())[0]
+    assert.match(block?.summary || "", /EXTERNAL PROTECTED/)
+    assert.match(block?.summary || "", /Keep this exact note\./)
+})
+
+test("compress range external nesting appends prior block summaries verbatim", async () => {
+    const sessionID = `ses_range_external_nested_${Date.now()}`
+    const rawMessages = rangeFixture(sessionID)
+    const state = createSessionState()
+
+    const innerTool = externalRangeTool(state, rawMessages, undefined, (config) => {
+        config.compress.summarizerModel = undefined
+    })
+    await innerTool.execute(
+        {
+            topic: "Inner block",
+            content: [{ startId: "m0001", endId: "m0002", summary: "INNER SUMMARY VERBATIM" }],
+        },
+        rangeToolCtx(sessionID, "msg-compress-inner"),
+    )
+
+    let seenPrompt = ""
+    const outerTool = externalRangeTool(state, rawMessages, async ({ prompt }) => {
+        seenPrompt = prompt
+        return "OUTER EXTERNAL SUMMARY"
+    })
+    await outerTool.execute(
+        { topic: "Outer range", content: [{ startId: "b1", endId: "m0003" }] },
+        rangeToolCtx(sessionID, "msg-compress-outer"),
+    )
+
+    const blocks = Array.from(state.prune.messages.blocksById.values())
+    const outer = blocks.find((block) => block.active)
+    assert.match(outer?.summary || "", /OUTER EXTERNAL SUMMARY/)
+    assert.match(outer?.summary || "", /INNER SUMMARY VERBATIM/)
+    assert.ok(!seenPrompt.includes("INNER SUMMARY VERBATIM"))
+    assert.ok(!seenPrompt.includes("Investigate the issue"))
+    assert.match(seenPrompt, /previously compressed section omitted/)
+    assert.match(seenPrompt, /Ship the fix/)
 })

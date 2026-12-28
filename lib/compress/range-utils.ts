@@ -12,7 +12,10 @@ import type {
 
 const BLOCK_PLACEHOLDER_REGEX = /\(b(\d+)\)|\{block_(\d+)\}/gi
 
-export function validateArgs(args: CompressRangeToolArgs): void {
+export function validateArgs(
+    args: CompressRangeToolArgs,
+    options: { summarizerEnabled?: boolean } = {},
+): void {
     if (typeof args.topic !== "string" || args.topic.trim().length === 0) {
         throw new Error("topic is required and must be a non-empty string")
     }
@@ -33,7 +36,11 @@ export function validateArgs(args: CompressRangeToolArgs): void {
             throw new Error(`${prefix}.endId is required and must be a non-empty string`)
         }
 
-        if (typeof entry?.summary !== "string" || entry.summary.trim().length === 0) {
+        if (options.summarizerEnabled) {
+            if (entry?.summary !== undefined && typeof entry.summary !== "string") {
+                throw new Error(`${prefix}.summary must be a string when provided`)
+            }
+        } else if (typeof entry?.summary !== "string" || entry.summary.trim().length === 0) {
             throw new Error(`${prefix}.summary is required and must be a non-empty string`)
         }
     }

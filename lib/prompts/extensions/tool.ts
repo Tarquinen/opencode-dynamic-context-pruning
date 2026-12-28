@@ -47,3 +47,17 @@ THE FORMAT OF COMPRESS
 
 export const RANGE_FORMAT_EXTENSION = rangeFormat()
 export const MESSAGE_FORMAT_EXTENSION = messageFormat()
+
+// Appended after the format schema (and after any editable prompt override)
+// only when an external summarizer model is configured. The session model's
+// job shrinks to target selection; summary text is generated for it.
+export function summarizerFormat(): string {
+    return `
+EXTERNAL SUMMARIZER ACTIVE
+
+A separate summarizer model is configured: it will write the summary text for every target you select. Omit the \`summary\` field entirely - do not write summary prose yourself. Your job in this mode is only:
+- choose exactly the right boundaries/messages to compress, and
+- provide accurate short \`topic\` labels.
+
+If you include a \`summary\` anyway it is ignored unless the summarizer model fails, in which case it is used as a fallback.`
+}

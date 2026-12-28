@@ -52,6 +52,7 @@ function buildConfig(): PluginConfig {
             protectedTools: ["task"],
             protectTags: false,
             protectUserMessages: false,
+            summarizerTimeoutMs: 180000,
         },
         strategies: {
             deduplication: {
@@ -887,4 +888,179 @@ test("compress message mode reports issues when every batch entry is skipped", a
     )
 
     assert.equal(state.prune.messages.blocksById.size, 0)
+})
+
+type FakeSummarize = (input: {
+    providerID: string
+    modelID: string
+    prompt: string
+    timeoutMs: number
+}) => Promise<string>
+
+function externalMessageTool(
+    state: ReturnType<typeof createSessionState>,
+    rawMessages: WithParts[],
+    summarize: FakeSummarize | undefined,
+    mutate?: (config: PluginConfig) => void,
+) {
+    const config = buildConfig()
+    config.compress.summarizerModel = "litellm/nemotron"
+    mutate?.(config)
+    return createCompressMessageTool({
+        client: {
+            session: {
+                messages: async () => ({ data: rawMessages }),
+                get: async () => ({ data: { parentID: null } }),
+            },
+        },
+        state,
+        logger: new Logger(false),
+        config,
+        prompts: {
+            reload() {},
+            getRuntimePrompts() {
+                return { compressMessage: "", compressRange: "" }
+            },
+        },
+        summarize,
+    } as any)
+}
+
+const messageToolCtx = (sessionID: string, messageID: string) => ({
+    ask: async () => {},
+    metadata: () => {},
+    sessionID,
+    messageID,
+})
+
+test("compress message with external summarizer stores external summaries per message", async () => {
+    const sessionID = `ses_message_external_${Date.now()}`
+    const state = createSessionState()
+    const prompts: string[] = []
+    const tool = externalMessageTool(state, buildMessages(sessionID), async ({ prompt }) => {
+        prompts.push(prompt)
+        return `EXTERNAL MESSAGE SUMMARY ${prompts.length}`
+    })
+
+    const result = await tool.execute(
+        {
+            topic: "External batch",
+            content: [
+                { messageId: "m0002", topic: "Code path note" },
+                { messageId: "m0003", topic: "Task output note" },
+            ],
+        },
+        messageToolCtx(sessionID, "msg-compress-external-message"),
+    )
+
+    assert.equal(result, "Compressed 2 messages into [Compressed conversation section].")
+    const summaries = Array.from(state.prune.messages.blocksById.values()).map(
+        (block) => block.summary,
+    )
+    assert.ok(summaries.some((summary) => summary.includes("EXTERNAL MESSAGE SUMMARY 1")))
+    assert.ok(summaries.some((summary) => summary.includes("EXTERNAL MESSAGE SUMMARY 2")))
+    // Protected task output is still appended verbatim on top of external text.
+    assert.ok(summaries.some((summary) => summary.includes("task output body")))
+    assert.match(prompts[0] || "", /I mapped the code path/)
+})
+
+test("compress message external result wins and supplied summary is the fallback", async () => {
+    const winsSession = `ses_message_external_wins_${Date.now()}`
+    const winsState = createSessionState()
+    const winsTool = externalMessageTool(
+        winsState,
+        buildMessages(winsSession),
+        async () => "EXTERNAL MESSAGE WINS",
+    )
+    await winsTool.execute(
+        {
+            topic: "External wins",
+            content: [{ messageId: "m0002", topic: "Note", summary: "SESSION MESSAGE TEXT" }],
+        },
+        messageToolCtx(winsSession, "msg-compress-external-message-wins"),
+    )
+    const winsBlock = Array.from(winsState.prune.messages.blocksById.values())[0]
+    assert.match(winsBlock?.summary || "", /EXTERNAL MESSAGE WINS/)
+    assert.ok(!(winsBlock?.summary || "").includes("SESSION MESSAGE TEXT"))
+
+    const fallbackSession = `ses_message_external_fallback_${Date.now()}`
+    const fallbackState = createSessionState()
+    const fallbackTool = externalMessageTool(
+        fallbackState,
+        buildMessages(fallbackSession),
+        async () => {
+            throw new Error("gateway down")
+        },
+    )
+    await fallbackTool.execute(
+        {
+            topic: "Fallback batch",
+            content: [{ messageId: "m0002", topic: "Note", summary: "SESSION FALLBACK TEXT" }],
+        },
+        messageToolCtx(fallbackSession, "msg-compress-external-message-fallback"),
+    )
+    const fallbackBlock = Array.from(fallbackState.prune.messages.blocksById.values())[0]
+    assert.match(fallbackBlock?.summary || "", /SESSION FALLBACK TEXT/)
+})
+
+test("compress message fails atomically when the summarizer fails without a fallback", async () => {
+    const sessionID = `ses_message_external_atomic_${Date.now()}`
+    const state = createSessionState()
+    // Simulate the already-initialized session of the real flow, where a
+    // manual trigger set compress-pending during a message transform.
+    state.sessionId = sessionID
+    state.manualMode = "compress-pending"
+    const tool = externalMessageTool(state, buildMessages(sessionID), async () => {
+        throw new Error("gateway down")
+    })
+
+    await assert.rejects(
+        tool.execute(
+            { topic: "Atomic batch", content: [{ messageId: "m0002", topic: "Note" }] },
+            messageToolCtx(sessionID, "msg-compress-external-message-atomic"),
+        ),
+        /litellm\/nemotron.*gateway down/,
+    )
+    assert.equal(state.prune.messages.blocksById.size, 0)
+    assert.equal(state.manualMode, "compress-pending")
+})
+
+test("compress message protected user messages are skipped without calling the summarizer", async () => {
+    const sessionID = `ses_message_external_protected_${Date.now()}`
+    const state = createSessionState()
+    let calls = 0
+    const tool = externalMessageTool(
+        state,
+        buildMessages(sessionID),
+        async () => {
+            calls++
+            return "EXTERNAL UNPROTECTED"
+        },
+        (config) => {
+            config.compress.protectUserMessages = true
+        },
+    )
+
+    const result = await tool.execute(
+        {
+            topic: "Protected batch",
+            content: [
+                { messageId: "m0001", topic: "User note" },
+                { messageId: "m0002", topic: "Code path note" },
+            ],
+        },
+        messageToolCtx(sessionID, "msg-compress-external-message-protected"),
+    )
+
+    assert.match(String(result), /Compressed 1 message/)
+    assert.equal(calls, 1)
+    assert.equal(state.prune.messages.blocksById.size, 1)
+})
+
+test("compress message tool advertises external summarizer mode only when enabled", () => {
+    const enabled = externalMessageTool(createSessionState(), [], async () => "x")
+    assert.match(enabled.description, /EXTERNAL SUMMARIZER ACTIVE/)
+
+    const disabled = externalMessageTool(createSessionState(), [], undefined)
+    assert.doesNotMatch(disabled.description, /EXTERNAL SUMMARIZER ACTIVE/)
 })

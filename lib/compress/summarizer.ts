@@ -292,3 +292,37 @@ export async function generateExternalSummary(
     }
     return cleaned
 }
+
+// The single substitution point used by both tool prepare loops. When
+// external summaries are enabled the external text wins; a summary the
+// session model supplied anyway is only the failure fallback. When disabled
+// this returns the supplied summary untouched. `external` records whether
+// the returned text was authored by the external model.
+export async function resolveBaseSummary(
+    ctx: ToolContext,
+    selection: SelectionResolution,
+    searchContext: SearchContext,
+    options: { topic: string; mode: "range" | "message"; suppliedSummary?: string },
+): Promise<{ summary: string; external: boolean }> {
+    if (!externalSummariesEnabled(ctx)) {
+        return { summary: options.suppliedSummary ?? "", external: false }
+    }
+    try {
+        const summary = await generateExternalSummary(ctx, selection, searchContext, options)
+        return { summary, external: summary.length > 0 }
+    } catch (error) {
+        const fallback = options.suppliedSummary?.trim() ? options.suppliedSummary : undefined
+        if (!fallback) {
+            throw error
+        }
+        ctx.logger.warn(
+            "External summarizer failed; falling back to the session-model summary for one entry",
+            {
+                summarizerModel: ctx.config.compress.summarizerModel,
+                mode: options.mode,
+                error: error instanceof Error ? error.message : String(error),
+            },
+        )
+        return { summary: fallback, external: false }
+    }
+}
