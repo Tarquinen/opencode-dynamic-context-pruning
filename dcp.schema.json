@@ -247,6 +247,16 @@
                     "type": "boolean",
                     "default": false,
                     "description": "When enabled, your messages are never lost during compression"
+                },
+                "summarizerModel": {
+                    "type": "string",
+                    "description": "Optional external model that authors compression summaries, as \"providerID/modelID\" (e.g. \"litellm/nemotron\"). The session model still chooses what to compress. Requires OpenCode V2; unset (default) keeps in-band summaries written by the session model."
+                },
+                "summarizerTimeoutMs": {
+                    "type": "number",
+                    "default": 180000,
+                    "minimum": 1000,
+                    "description": "Per-call timeout in milliseconds for one external summarizer generation. Only used when summarizerModel is set."
                 }
             },
             "default": {
@@ -261,7 +271,8 @@
                 "nudgeForce": "soft",
                 "protectedTools": [],
                 "protectTags": false,
-                "protectUserMessages": false
+                "protectUserMessages": false,
+                "summarizerTimeoutMs": 180000
             }
         },
         "strategies": {

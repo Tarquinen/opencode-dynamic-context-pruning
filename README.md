@@ -45,6 +45,8 @@ DCP supports two compression modes:
 
 In `range` mode, when a new compression overlaps an earlier one, the earlier summary is nested inside the new one so information is preserved through layers of compression rather than diluted away. In both modes, protected tool outputs (such as subagents and skills) and protected file patterns are kept in compression summaries, ensuring that the most important information is never lost. You can also enable `protectUserMessages` to preserve your messages verbatim during compression, though note that large prompts (e.g. copy-pasting log files in the prompt) will then never be compressed away.
 
+By default the session model writes compression summaries itself. On OpenCode V2 you can instead set `compress.summarizerModel` (for example `"litellm/nemotron"`) to have a separate, cheaper model author the summary text; the session model still decides what to compress, and `compress.summarizerTimeoutMs` bounds each summarizer call (default 180000). With `summarizerModel` unset, behavior is unchanged.
+
 ### Deduplication
 
 Identifies repeated tool calls (same tool, same arguments) and keeps only the most recent output. Recalculated when the compress tool runs, so prompt cache is only impacted alongside compression.
@@ -162,6 +164,12 @@ Each level overrides the previous, so project settings take priority over global
         // Preserve your messages during compression.
         // Warning: large copy-pasted prompts will never be compressed away
         "protectUserMessages": false,
+        // Optional (OpenCode V2 only): external model that authors compression
+        // summaries as "providerID/modelID". The session model still chooses
+        // what to compress. Unset = session model writes summaries.
+        // "summarizerModel": "litellm/nemotron",
+        // Per-call summarizer timeout in milliseconds (only with summarizerModel)
+        "summarizerTimeoutMs": 180000,
     },
     // Automatic pruning strategies
     "strategies": {

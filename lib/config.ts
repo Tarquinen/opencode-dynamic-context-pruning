@@ -37,6 +37,9 @@ export interface CompressConfig {
     protectedTools: string[]
     protectTags: boolean
     protectUserMessages: boolean
+    // "providerID/modelID" of the external summarizer model; unset = feature off.
+    summarizerModel?: string
+    summarizerTimeoutMs: number
 }
 
 export interface Commands {
@@ -98,6 +101,29 @@ const DEFAULT_PROTECTED_TOOLS = [
     "edit",
 ]
 
+export const DEFAULT_SUMMARIZER_TIMEOUT_MS = 180000
+export const MIN_SUMMARIZER_TIMEOUT_MS = 1000
+
+// Splits a "providerID/modelID" summarizer model string on the first slash.
+// Returns undefined for anything malformed (treated as "feature off").
+export function parseSummarizerModel(
+    value: unknown,
+): { providerID: string; modelID: string } | undefined {
+    if (typeof value !== "string") {
+        return undefined
+    }
+    const slash = value.indexOf("/")
+    if (slash === -1) {
+        return undefined
+    }
+    const providerID = value.slice(0, slash).trim()
+    const modelID = value.slice(slash + 1).trim()
+    if (!providerID || !modelID) {
+        return undefined
+    }
+    return { providerID, modelID }
+}
+
 const COMPRESS_DEFAULT_PROTECTED_TOOLS = ["task", "skill", "todowrite", "todoread"]
 
 export const VALID_CONFIG_KEYS = new Set([
@@ -136,6 +162,8 @@ export const VALID_CONFIG_KEYS = new Set([
     "compress.protectedTools",
     "compress.protectTags",
     "compress.protectUserMessages",
+    "compress.summarizerModel",
+    "compress.summarizerTimeoutMs",
     "strategies",
     "strategies.deduplication",
     "strategies.deduplication.enabled",
@@ -454,6 +482,51 @@ export function validateConfigTypes(config: Record<string, any>): ValidationErro
             }
 
             if (
+                compress.summarizerModel !== undefined &&
+                typeof compress.summarizerModel !== "string"
+            ) {
+                errors.push({
+                    key: "compress.summarizerModel",
+                    expected: "string",
+                    actual: typeof compress.summarizerModel,
+                })
+            }
+
+            if (
+                typeof compress.summarizerModel === "string" &&
+                compress.summarizerModel.trim() !== "" &&
+                !parseSummarizerModel(compress.summarizerModel)
+            ) {
+                errors.push({
+                    key: "compress.summarizerModel",
+                    expected: '"providerID/modelID" (will be treated as unset)',
+                    actual: JSON.stringify(compress.summarizerModel),
+                })
+            }
+
+            if (
+                compress.summarizerTimeoutMs !== undefined &&
+                typeof compress.summarizerTimeoutMs !== "number"
+            ) {
+                errors.push({
+                    key: "compress.summarizerTimeoutMs",
+                    expected: "number",
+                    actual: typeof compress.summarizerTimeoutMs,
+                })
+            }
+
+            if (
+                typeof compress.summarizerTimeoutMs === "number" &&
+                compress.summarizerTimeoutMs < MIN_SUMMARIZER_TIMEOUT_MS
+            ) {
+                errors.push({
+                    key: "compress.summarizerTimeoutMs",
+                    expected: `number >= ${MIN_SUMMARIZER_TIMEOUT_MS}`,
+                    actual: `${compress.summarizerTimeoutMs} (will be clamped to ${MIN_SUMMARIZER_TIMEOUT_MS})`,
+                })
+            }
+
+            if (
                 typeof compress.iterationNudgeThreshold === "number" &&
                 compress.iterationNudgeThreshold < 1
             ) {
@@ -699,6 +772,7 @@ const defaultConfig: PluginConfig = {
         protectedTools: [...COMPRESS_DEFAULT_PROTECTED_TOOLS],
         protectTags: false,
         protectUserMessages: false,
+        summarizerTimeoutMs: DEFAULT_SUMMARIZER_TIMEOUT_MS,
     },
     strategies: {
         deduplication: {
@@ -865,6 +939,8 @@ function mergeCompress(
         protectedTools: [...new Set([...base.protectedTools, ...(override.protectedTools ?? [])])],
         protectTags: override.protectTags ?? base.protectTags,
         protectUserMessages: override.protectUserMessages ?? base.protectUserMessages,
+        summarizerModel: override.summarizerModel ?? base.summarizerModel,
+        summarizerTimeoutMs: override.summarizerTimeoutMs ?? base.summarizerTimeoutMs,
     }
 }
 
