@@ -256,18 +256,28 @@ export async function generateExternalSummary(
     }
 
     const prompt = buildSummarizerPrompt({ mode: options.mode, topic: options.topic, transcript })
+    const logFields = {
+        summarizerModel: model,
+        mode: options.mode,
+        messages: selection.messageIds.length,
+        inputTokens: countTokens(prompt),
+    }
     const limit = ctx.summarizerContextLimit
     if (typeof limit === "number" && limit > 0) {
-        const promptTokens = countTokens(prompt)
         const budget = limit - SUMMARIZER_OUTPUT_RESERVE_TOKENS
-        if (promptTokens > budget) {
+        if (logFields.inputTokens > budget) {
+            ctx.logger.warn("External summarizer selection exceeds the input budget", {
+                ...logFields,
+                budget,
+            })
             throw new SummarizerTooLargeError(
-                `Selection too large for summarizer model ${model} (~${promptTokens} prompt tokens, budget ${budget}). Split it into smaller ${options.mode === "range" ? "ranges" : "messages"} and try again.`,
+                `Selection too large for summarizer model ${model} (~${logFields.inputTokens} prompt tokens, budget ${budget}). Split it into smaller ${options.mode === "range" ? "ranges" : "messages"} and try again.`,
             )
         }
     }
 
     let generated: string
+    const started = Date.now()
     try {
         generated = await ctx.summarize({
             providerID: parsed.providerID,
@@ -277,6 +287,11 @@ export async function generateExternalSummary(
         })
     } catch (error) {
         const detail = error instanceof Error ? error.message : String(error)
+        ctx.logger.error("External summarizer generation failed", {
+            ...logFields,
+            durationMs: Date.now() - started,
+            error: detail,
+        })
         throw new Error(
             `External summarizer ${model} failed: ${detail}. Compression was not applied. Do not retry compress until the user has had a chance to act, unless you can provide the summary yourself.`,
         )
@@ -286,10 +301,19 @@ export async function generateExternalSummary(
         .replace(PLACEHOLDER_TOKEN_REGEX, "")
         .trim()
     if (!cleaned) {
+        ctx.logger.warn("External summarizer returned empty text", {
+            ...logFields,
+            durationMs: Date.now() - started,
+        })
         throw new Error(
             `External summarizer ${model} failed: returned empty text. Compression was not applied. Do not retry compress until the user has had a chance to act, unless you can provide the summary yourself.`,
         )
     }
+    ctx.logger.info("External summarizer generated a summary", {
+        ...logFields,
+        outputTokens: countTokens(cleaned),
+        durationMs: Date.now() - started,
+    })
     return cleaned
 }
 

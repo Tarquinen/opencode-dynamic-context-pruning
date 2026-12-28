@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { tmpdir } from "node:os"
 import { mkdirSync } from "node:fs"
 import { createCompressRangeTool } from "../lib/compress/range"
-import { createSessionState, type WithParts } from "../lib/state"
+import { createSessionState, loadSessionState, type WithParts } from "../lib/state"
 import type { PluginConfig } from "../lib/config"
 import { Logger } from "../lib/logger"
 
@@ -621,4 +621,64 @@ test("compress range external nesting appends prior block summaries verbatim", a
     assert.ok(!seenPrompt.includes("Investigate the issue"))
     assert.match(seenPrompt, /previously compressed section omitted/)
     assert.match(seenPrompt, /Ship the fix/)
+})
+
+test("external range blocks record summarizer provenance through persistence", async () => {
+    const sessionID = `ses_range_external_provenance_${Date.now()}`
+    const state = createSessionState()
+    const tool = externalRangeTool(state, rangeFixture(sessionID), async () => "PROVENANCE TEXT")
+
+    await tool.execute(
+        { topic: "Provenance", content: [{ startId: "m0001", endId: "m0002" }] },
+        rangeToolCtx(sessionID, "msg-compress-provenance"),
+    )
+
+    const block = Array.from(state.prune.messages.blocksById.values())[0]
+    assert.equal(block?.summarizerModel, "litellm/nemotron")
+
+    const persisted = await loadSessionState(sessionID, new Logger(false))
+    const persistedBlocks = Object.values(persisted?.prune.messages.blocksById || {})
+    assert.equal(persistedBlocks[0]?.summarizerModel, "litellm/nemotron")
+})
+
+test("in-band and fallback range blocks carry no summarizer provenance", async () => {
+    const inBandSession = `ses_range_inband_provenance_${Date.now()}`
+    const inBandState = createSessionState()
+    const inBandTool = externalRangeTool(
+        inBandState,
+        rangeFixture(inBandSession),
+        undefined,
+        (config) => {
+            config.compress.summarizerModel = undefined
+        },
+    )
+    await inBandTool.execute(
+        {
+            topic: "In-band",
+            content: [{ startId: "m0001", endId: "m0002", summary: "IN BAND TEXT" }],
+        },
+        rangeToolCtx(inBandSession, "msg-compress-inband-provenance"),
+    )
+    const inBandBlock = Array.from(inBandState.prune.messages.blocksById.values())[0]
+    assert.equal(inBandBlock?.summarizerModel, undefined)
+    assert.ok(inBandBlock && !("summarizerModel" in inBandBlock))
+
+    const fallbackSession = `ses_range_fallback_provenance_${Date.now()}`
+    const fallbackState = createSessionState()
+    const fallbackTool = externalRangeTool(
+        fallbackState,
+        rangeFixture(fallbackSession),
+        async () => {
+            throw new Error("gateway down")
+        },
+    )
+    await fallbackTool.execute(
+        {
+            topic: "Fallback",
+            content: [{ startId: "m0001", endId: "m0002", summary: "FALLBACK TEXT" }],
+        },
+        rangeToolCtx(fallbackSession, "msg-compress-fallback-provenance"),
+    )
+    const fallbackBlock = Array.from(fallbackState.prune.messages.blocksById.values())[0]
+    assert.equal(fallbackBlock?.summarizerModel, undefined)
 })

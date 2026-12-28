@@ -203,6 +203,9 @@ export function createCompressRangeTool(ctx: ToolContext): ReturnType<typeof too
                         compressMessageId: toolCtx.messageID,
                         compressCallId: callId,
                         summaryTokens,
+                        summarizerModel: preparedPlan.externalSummary
+                            ? ctx.config.compress.summarizerModel
+                            : undefined,
                     },
                     preparedPlan.selection,
                     preparedPlan.anchorMessageId,

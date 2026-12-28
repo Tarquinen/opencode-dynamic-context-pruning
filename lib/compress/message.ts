@@ -134,7 +134,7 @@ export function createCompressMessageTool(ctx: ToolContext): ReturnType<typeof t
 
             const runId = allocateRunId(ctx.state)
 
-            for (const { plan, summaryWithTools } of preparedPlans) {
+            for (const { plan, summaryWithTools, externalSummary } of preparedPlans) {
                 const blockId = allocateBlockId(ctx.state)
                 const storedSummary = wrapCompressedSummary(
                     blockId,
@@ -155,6 +155,9 @@ export function createCompressMessageTool(ctx: ToolContext): ReturnType<typeof t
                         compressMessageId: toolCtx.messageID,
                         compressCallId: callId,
                         summaryTokens,
+                        summarizerModel: externalSummary
+                            ? ctx.config.compress.summarizerModel
+                            : undefined,
                     },
                     plan.selection,
                     plan.anchorMessageId,

@@ -1064,3 +1064,17 @@ test("compress message tool advertises external summarizer mode only when enable
     const disabled = externalMessageTool(createSessionState(), [], undefined)
     assert.doesNotMatch(disabled.description, /EXTERNAL SUMMARIZER ACTIVE/)
 })
+
+test("external message blocks record summarizer provenance", async () => {
+    const sessionID = `ses_message_external_provenance_${Date.now()}`
+    const state = createSessionState()
+    const tool = externalMessageTool(state, buildMessages(sessionID), async () => "PROVENANCE TEXT")
+
+    await tool.execute(
+        { topic: "Provenance", content: [{ messageId: "m0002", topic: "Note" }] },
+        messageToolCtx(sessionID, "msg-compress-message-provenance"),
+    )
+
+    const block = Array.from(state.prune.messages.blocksById.values())[0]
+    assert.equal(block?.summarizerModel, "litellm/nemotron")
+})

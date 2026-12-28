@@ -137,6 +137,7 @@ export function applyCompressionState(
         effectiveMessageIds: [...effectiveMessageIds],
         effectiveToolIds: [...effectiveToolIds],
         createdAt,
+        ...(input.summarizerModel ? { summarizerModel: input.summarizerModel } : {}),
         summary,
     }
 
