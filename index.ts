@@ -19,6 +19,7 @@ import {
 import { configureClientAuth, isSecureMode } from "./lib/auth"
 import { startAutoUpdate } from "./lib/update"
 import { setup } from "./lib/v2"
+import { parseSummarizerModel } from "./lib/compress/summarizer"
 
 const server: Plugin = (async (ctx) => {
     const config = getConfig(ctx)
@@ -43,6 +44,13 @@ const server: Plugin = (async (ctx) => {
     logger.info("DCP initialized", {
         strategies: config.strategies,
     })
+
+    if (parseSummarizerModel(config.compress.summarizerModel)) {
+        logger.warn(
+            "DCP: compress.summarizerModel is set but external summarization requires OpenCode V2; summaries will be written by the session model",
+            { summarizerModel: config.compress.summarizerModel },
+        )
+    }
 
     startAutoUpdate(ctx, config.autoUpdate)
 

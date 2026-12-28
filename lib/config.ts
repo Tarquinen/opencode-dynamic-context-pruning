@@ -3,6 +3,13 @@ import { join, dirname } from "path"
 import { homedir } from "os"
 import { parse } from "jsonc-parser/lib/esm/main.js"
 import type { PluginInput } from "@opencode-ai/plugin"
+import {
+    DEFAULT_SUMMARIZER_TIMEOUT_MS,
+    MIN_SUMMARIZER_TIMEOUT_MS,
+    parseSummarizerModel,
+} from "./compress/summarizer"
+
+export { DEFAULT_SUMMARIZER_TIMEOUT_MS, MIN_SUMMARIZER_TIMEOUT_MS, parseSummarizerModel }
 
 type ConfigContext = Pick<PluginInput, "directory"> & {
     client: {
@@ -100,29 +107,6 @@ const DEFAULT_PROTECTED_TOOLS = [
     "write",
     "edit",
 ]
-
-export const DEFAULT_SUMMARIZER_TIMEOUT_MS = 180000
-export const MIN_SUMMARIZER_TIMEOUT_MS = 1000
-
-// Splits a "providerID/modelID" summarizer model string on the first slash.
-// Returns undefined for anything malformed (treated as "feature off").
-export function parseSummarizerModel(
-    value: unknown,
-): { providerID: string; modelID: string } | undefined {
-    if (typeof value !== "string") {
-        return undefined
-    }
-    const slash = value.indexOf("/")
-    if (slash === -1) {
-        return undefined
-    }
-    const providerID = value.slice(0, slash).trim()
-    const modelID = value.slice(slash + 1).trim()
-    if (!providerID || !modelID) {
-        return undefined
-    }
-    return { providerID, modelID }
-}
 
 const COMPRESS_DEFAULT_PROTECTED_TOOLS = ["task", "skill", "todowrite", "todoread"]
 
