@@ -4,8 +4,8 @@ import { createSummarizerFn, externalSummariesEnabled } from "../lib/compress/su
 import type { ToolContext } from "../lib/compress/types"
 
 const input = {
-    providerID: "litellm",
-    modelID: "nemotron",
+    providerID: "provider",
+    modelID: "model",
     prompt: "Summarize this",
     timeoutMs: 5000,
 }
@@ -58,7 +58,7 @@ test("summarizer passes model, prompt, and an abort signal to the host", async (
     })
     await summarize?.(input)
     assert.deepEqual(seen[0], {
-        model: { providerID: "litellm", id: "nemotron" },
+        model: { providerID: "provider", id: "model" },
         prompt: "Summarize this",
     })
     const options = seen[1] as { signal?: unknown }
@@ -88,7 +88,7 @@ test("summarizer surfaces host errors", async () => {
     const summarize = createSummarizerFn({
         generate: {
             text: async () => {
-                throw new Error("Model not found: litellm/nope")
+                throw new Error("Model not found: provider/nope")
             },
         },
     })
@@ -108,7 +108,7 @@ test("summarizer rejects with a timeout error when the signal aborts", async () 
     })
     await assert.rejects(
         summarize?.({ ...input, timeoutMs: 1000 }),
-        /litellm\/nemotron timed out after 1000ms/,
+        /provider\/model timed out after 1000ms/,
     )
 })
 
@@ -131,9 +131,9 @@ test("externalSummariesEnabled requires both capability and a valid model", () =
         false,
     )
     assert.equal(externalSummariesEnabled(fakeCtx({ summarize, summarizerModel: "" })), false)
-    assert.equal(externalSummariesEnabled(fakeCtx({ summarizerModel: "litellm/nemotron" })), false)
+    assert.equal(externalSummariesEnabled(fakeCtx({ summarizerModel: "provider/model" })), false)
     assert.equal(
-        externalSummariesEnabled(fakeCtx({ summarize, summarizerModel: "litellm/nemotron" })),
+        externalSummariesEnabled(fakeCtx({ summarize, summarizerModel: "provider/model" })),
         true,
     )
 })

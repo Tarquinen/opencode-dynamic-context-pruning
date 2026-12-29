@@ -47,14 +47,14 @@ test("summarizer config defaults leave the feature off with a 180s timeout", () 
 
 test("summarizer keys layer independently from global to project", () => {
     writeGlobal({
-        compress: { summarizerModel: "litellm/nemotron", summarizerTimeoutMs: 60000 },
+        compress: { summarizerModel: "provider/model", summarizerTimeoutMs: 60000 },
     })
 
     const timeoutProject = writeProject("project-timeout", {
         compress: { summarizerTimeoutMs: 9000 },
     })
     const layeredTimeout = getConfig(fakeCtx(timeoutProject))
-    assert.equal(layeredTimeout.compress.summarizerModel, "litellm/nemotron")
+    assert.equal(layeredTimeout.compress.summarizerModel, "provider/model")
     assert.equal(layeredTimeout.compress.summarizerTimeoutMs, 9000)
 
     const modelProject = writeProject("project-model", {
@@ -66,14 +66,14 @@ test("summarizer keys layer independently from global to project", () => {
 })
 
 test("parseSummarizerModel splits on the first slash", () => {
-    assert.deepEqual(parseSummarizerModel("litellm/nemotron"), {
-        providerID: "litellm",
-        modelID: "nemotron",
+    assert.deepEqual(parseSummarizerModel("provider/model"), {
+        providerID: "provider",
+        modelID: "model",
     })
     assert.deepEqual(parseSummarizerModel("a/b/c"), { providerID: "a", modelID: "b/c" })
-    assert.deepEqual(parseSummarizerModel(" litellm / nemotron "), {
-        providerID: "litellm",
-        modelID: "nemotron",
+    assert.deepEqual(parseSummarizerModel(" provider / model "), {
+        providerID: "provider",
+        modelID: "model",
     })
 })
 
@@ -105,7 +105,7 @@ test("validateConfigTypes flags summarizer type and range errors", () => {
     )
 
     assert.deepEqual(
-        keys({ compress: { summarizerModel: "litellm/nemotron", summarizerTimeoutMs: 1000 } }),
+        keys({ compress: { summarizerModel: "provider/model", summarizerTimeoutMs: 1000 } }),
         [],
     )
     assert.deepEqual(keys({ compress: { summarizerModel: "" } }), [])
@@ -114,7 +114,7 @@ test("validateConfigTypes flags summarizer type and range errors", () => {
 test("getInvalidConfigKeys accepts the summarizer keys", () => {
     assert.deepEqual(
         getInvalidConfigKeys({
-            compress: { summarizerModel: "litellm/nemotron", summarizerTimeoutMs: 5000 },
+            compress: { summarizerModel: "provider/model", summarizerTimeoutMs: 5000 },
         }),
         [],
     )

@@ -175,7 +175,7 @@ test("serializer works on V2 history() projections", () => {
     const session = {
         id: SESSION,
         agent: "build",
-        model: { id: "qwen4", providerID: "litellm" },
+        model: { id: "model", providerID: "provider" },
     } as Parameters<typeof history>[1]
     const entries = [
         { id: "u1", type: "user", text: "V2 user asks", time: { created: 1 } },
@@ -184,7 +184,7 @@ test("serializer works on V2 history() projections", () => {
             type: "assistant",
             time: { created: 2 },
             agent: "build",
-            model: { id: "qwen4", providerID: "litellm" },
+            model: { id: "model", providerID: "provider" },
             content: [
                 { type: "reasoning", text: "v2 reasoning" },
                 { type: "text", text: "V2 assistant answers" },
@@ -234,7 +234,7 @@ function buildCtx(
         state,
         logger: new Logger(false),
         config: {
-            compress: { summarizerModel: "litellm/nemotron", summarizerTimeoutMs: 5000 },
+            compress: { summarizerModel: "provider/model", summarizerTimeoutMs: 5000 },
         } as ToolContext["config"],
         prompts: {} as ToolContext["prompts"],
         summarize,
@@ -312,7 +312,7 @@ test("generateExternalSummary rejects empty message-mode content and failures", 
             buildSearchContext(state, real),
             { topic: "t", mode: "message" },
         ),
-        /litellm\/nemotron.*gateway down/,
+        /provider\/model.*gateway down/,
     )
     await assert.rejects(
         generateExternalSummary(

@@ -250,7 +250,7 @@
                 },
                 "summarizerModel": {
                     "type": "string",
-                    "description": "Optional external model that authors compression summaries, as \"providerID/modelID\" (e.g. \"litellm/nemotron\"). The session model still chooses what to compress. Requires OpenCode V2; unset (default) keeps in-band summaries written by the session model."
+                    "description": "Optional external model that authors compression summaries, as \"providerID/modelID\" (e.g. \"provider/model\"). The session model still chooses what to compress. Requires OpenCode V2; unset (default) keeps in-band summaries written by the session model."
                 },
                 "summarizerTimeoutMs": {
                     "type": "number",

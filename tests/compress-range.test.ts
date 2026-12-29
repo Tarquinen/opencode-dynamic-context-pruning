@@ -399,7 +399,7 @@ function externalRangeTool(
     mutate?: (config: PluginConfig) => void,
 ) {
     const config = buildConfig()
-    config.compress.summarizerModel = "litellm/nemotron"
+    config.compress.summarizerModel = "provider/model"
     mutate?.(config)
     return createCompressRangeTool({
         client: {
@@ -556,7 +556,7 @@ test("compress range fails atomically when the summarizer fails without a fallba
             { topic: "Atomic range", content: [{ startId: "m0001", endId: "m0002" }] },
             rangeToolCtx(sessionID, "msg-compress-external-atomic"),
         ),
-        /litellm\/nemotron.*gateway down/,
+        /provider\/model.*gateway down/,
     )
     assert.equal(state.prune.messages.blocksById.size, 0)
     assert.equal(state.manualMode, "compress-pending")
@@ -634,11 +634,11 @@ test("external range blocks record summarizer provenance through persistence", a
     )
 
     const block = Array.from(state.prune.messages.blocksById.values())[0]
-    assert.equal(block?.summarizerModel, "litellm/nemotron")
+    assert.equal(block?.summarizerModel, "provider/model")
 
     const persisted = await loadSessionState(sessionID, new Logger(false))
     const persistedBlocks = Object.values(persisted?.prune.messages.blocksById || {})
-    assert.equal(persistedBlocks[0]?.summarizerModel, "litellm/nemotron")
+    assert.equal(persistedBlocks[0]?.summarizerModel, "provider/model")
 })
 
 test("in-band and fallback range blocks carry no summarizer provenance", async () => {

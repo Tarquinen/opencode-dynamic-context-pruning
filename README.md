@@ -49,7 +49,7 @@ In `range` mode, when a new compression overlaps an earlier one, the earlier sum
 
 By default the session model writes compression summaries itself, as part of its `compress` tool call. On OpenCode V2 you can instead offload summary authorship to a separate model — typically a cheaper or local one — with two keys under `compress`:
 
-- `summarizerModel`: the model that writes summary text, as `"providerID/modelID"` (for example `"litellm/nemotron"`). Unset (the default), compression behaves exactly as before.
+- `summarizerModel`: the model that writes summary text, as `"providerID/modelID"` (for example `"provider/model"`). Unset (the default), compression behaves exactly as before.
 - `summarizerTimeoutMs`: per-call timeout for one summarizer generation, in milliseconds (default `180000`, minimum `1000`). Raise it for very slow local models.
 
 The session model still decides _what_ to compress and provides the topics; only the summary _text_ comes from the summarizer model, generated through OpenCode's stateless generate API — no extra sessions are created and DCP never handles provider credentials. Nested (previously compressed) summaries and all protected content are still preserved verbatim by DCP itself, never re-summarized. Blocks written by the external model record it in their persisted `summarizerModel` field.
@@ -176,7 +176,7 @@ Each level overrides the previous, so project settings take priority over global
         // Optional (OpenCode V2 only): external model that authors compression
         // summaries as "providerID/modelID". The session model still chooses
         // what to compress. Unset = session model writes summaries.
-        // "summarizerModel": "litellm/nemotron",
+        // "summarizerModel": "provider/model",
         // Per-call summarizer timeout in milliseconds (only with summarizerModel)
         "summarizerTimeoutMs": 180000,
     },

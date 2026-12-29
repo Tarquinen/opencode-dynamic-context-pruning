@@ -904,7 +904,7 @@ function externalMessageTool(
     mutate?: (config: PluginConfig) => void,
 ) {
     const config = buildConfig()
-    config.compress.summarizerModel = "litellm/nemotron"
+    config.compress.summarizerModel = "provider/model"
     mutate?.(config)
     return createCompressMessageTool({
         client: {
@@ -1019,7 +1019,7 @@ test("compress message fails atomically when the summarizer fails without a fall
             { topic: "Atomic batch", content: [{ messageId: "m0002", topic: "Note" }] },
             messageToolCtx(sessionID, "msg-compress-external-message-atomic"),
         ),
-        /litellm\/nemotron.*gateway down/,
+        /provider\/model.*gateway down/,
     )
     assert.equal(state.prune.messages.blocksById.size, 0)
     assert.equal(state.manualMode, "compress-pending")
@@ -1076,5 +1076,5 @@ test("external message blocks record summarizer provenance", async () => {
     )
 
     const block = Array.from(state.prune.messages.blocksById.values())[0]
-    assert.equal(block?.summarizerModel, "litellm/nemotron")
+    assert.equal(block?.summarizerModel, "provider/model")
 })
