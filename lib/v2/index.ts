@@ -4,6 +4,7 @@ import { getConfig } from "../config"
 import { Logger } from "../logger"
 import { PromptStore } from "../prompts/store"
 import { createCompressMessageTool, createCompressRangeTool } from "../compress"
+import { createSummarizerFn, parseSummarizerModel } from "../compress/summarizer"
 import { attachCompressionDuration } from "../compress/state"
 import { createCommandExecuteHandler, createSystemPromptHandler } from "../hooks"
 import {
@@ -114,6 +115,17 @@ export async function setup(ctx: Plugin.Context) {
             showToast: async (input: { body: { message: string } }) =>
                 report(logger, input.body.message),
         },
+    }
+
+    // External summarizer capability (Option A): stateless generate, probed
+    // experimental-first. Absent on older hosts -> feature stays off.
+    const summarize = createSummarizerFn(ctx)
+    const summarizerModel = parseSummarizerModel(config.compress.summarizerModel)
+    if (summarizerModel && !summarize) {
+        logger.warn(
+            "DCP: compress.summarizerModel is set but this OpenCode version has no stateless generate API; summaries will be written by the session model",
+            { summarizerModel: config.compress.summarizerModel },
+        )
     }
 
     async function load(sessionID: string, agentID?: string) {
@@ -271,7 +283,17 @@ export async function setup(ctx: Plugin.Context) {
         const define = (state: SessionState): ToolDefinition =>
             (config.compress.mode === "message"
                 ? createCompressMessageTool
-                : createCompressRangeTool)({ client, state, logger, config, prompts })
+                : createCompressRangeTool)({
+                client,
+                state,
+                logger,
+                config,
+                prompts,
+                summarize,
+                summarizerContextLimit: summarizerModel
+                    ? limits.get(`${summarizerModel.providerID}/${summarizerModel.modelID}`)
+                    : undefined,
+            })
         const definition = define(createSessionState("compact"))
         await ctx.tool.transform((editor) =>
             editor.add({

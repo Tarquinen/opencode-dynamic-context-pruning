@@ -117,3 +117,44 @@ test("compress range continues by appending required block summaries the model o
     assert.match(finalSummary.expandedSummary, /Recovered compressed summary/)
     assert.deepEqual(finalSummary.consumedBlockIds, [1])
 })
+
+test("placeholder-free external summaries take the append-missing path for every nested block", () => {
+    // External summarizer output is never trusted with placeholders: any
+    // mimicked tokens are stripped before parsing, so the parsed set is
+    // empty and every required block is appended verbatim instead.
+    const summaryByBlockId = new Map([
+        [1, createBlock(1, "First nested summary")],
+        [2, createBlock(2, "Second nested summary")],
+    ])
+    const summary = "External summary of only the new material."
+    const parsed = parseBlockPlaceholders(summary)
+    assert.deepEqual(parsed, [])
+
+    const missingBlockIds = validateSummaryPlaceholders(
+        parsed,
+        [1, 2],
+        createMessageBoundary("msg-a", 0),
+        createMessageBoundary("msg-b", 3),
+        summaryByBlockId,
+    )
+    assert.deepEqual(missingBlockIds, [1, 2])
+
+    const injected = injectBlockPlaceholders(
+        summary,
+        parsed,
+        summaryByBlockId,
+        createMessageBoundary("msg-a", 0),
+        createMessageBoundary("msg-b", 3),
+    )
+    const finalSummary = appendMissingBlockSummaries(
+        injected.expandedSummary,
+        missingBlockIds,
+        summaryByBlockId,
+        injected.consumedBlockIds,
+    )
+
+    assert.match(finalSummary.expandedSummary, /External summary of only the new material\./)
+    assert.match(finalSummary.expandedSummary, /First nested summary/)
+    assert.match(finalSummary.expandedSummary, /Second nested summary/)
+    assert.deepEqual(finalSummary.consumedBlockIds, [1, 2])
+})

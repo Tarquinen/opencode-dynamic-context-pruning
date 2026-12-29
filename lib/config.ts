@@ -3,6 +3,13 @@ import { join, dirname } from "path"
 import { homedir } from "os"
 import { parse } from "jsonc-parser/lib/esm/main.js"
 import type { PluginInput } from "@opencode-ai/plugin"
+import {
+    DEFAULT_SUMMARIZER_TIMEOUT_MS,
+    MIN_SUMMARIZER_TIMEOUT_MS,
+    parseSummarizerModel,
+} from "./compress/summarizer"
+
+export { DEFAULT_SUMMARIZER_TIMEOUT_MS, MIN_SUMMARIZER_TIMEOUT_MS, parseSummarizerModel }
 
 type ConfigContext = Pick<PluginInput, "directory"> & {
     client: {
@@ -37,6 +44,9 @@ export interface CompressConfig {
     protectedTools: string[]
     protectTags: boolean
     protectUserMessages: boolean
+    // "providerID/modelID" of the external summarizer model; unset = feature off.
+    summarizerModel?: string
+    summarizerTimeoutMs: number
 }
 
 export interface Commands {
@@ -136,6 +146,8 @@ export const VALID_CONFIG_KEYS = new Set([
     "compress.protectedTools",
     "compress.protectTags",
     "compress.protectUserMessages",
+    "compress.summarizerModel",
+    "compress.summarizerTimeoutMs",
     "strategies",
     "strategies.deduplication",
     "strategies.deduplication.enabled",
@@ -454,6 +466,51 @@ export function validateConfigTypes(config: Record<string, any>): ValidationErro
             }
 
             if (
+                compress.summarizerModel !== undefined &&
+                typeof compress.summarizerModel !== "string"
+            ) {
+                errors.push({
+                    key: "compress.summarizerModel",
+                    expected: "string",
+                    actual: typeof compress.summarizerModel,
+                })
+            }
+
+            if (
+                typeof compress.summarizerModel === "string" &&
+                compress.summarizerModel.trim() !== "" &&
+                !parseSummarizerModel(compress.summarizerModel)
+            ) {
+                errors.push({
+                    key: "compress.summarizerModel",
+                    expected: '"providerID/modelID" (will be treated as unset)',
+                    actual: JSON.stringify(compress.summarizerModel),
+                })
+            }
+
+            if (
+                compress.summarizerTimeoutMs !== undefined &&
+                typeof compress.summarizerTimeoutMs !== "number"
+            ) {
+                errors.push({
+                    key: "compress.summarizerTimeoutMs",
+                    expected: "number",
+                    actual: typeof compress.summarizerTimeoutMs,
+                })
+            }
+
+            if (
+                typeof compress.summarizerTimeoutMs === "number" &&
+                compress.summarizerTimeoutMs < MIN_SUMMARIZER_TIMEOUT_MS
+            ) {
+                errors.push({
+                    key: "compress.summarizerTimeoutMs",
+                    expected: `number >= ${MIN_SUMMARIZER_TIMEOUT_MS}`,
+                    actual: `${compress.summarizerTimeoutMs} (will be clamped to ${MIN_SUMMARIZER_TIMEOUT_MS})`,
+                })
+            }
+
+            if (
                 typeof compress.iterationNudgeThreshold === "number" &&
                 compress.iterationNudgeThreshold < 1
             ) {
@@ -699,6 +756,7 @@ const defaultConfig: PluginConfig = {
         protectedTools: [...COMPRESS_DEFAULT_PROTECTED_TOOLS],
         protectTags: false,
         protectUserMessages: false,
+        summarizerTimeoutMs: DEFAULT_SUMMARIZER_TIMEOUT_MS,
     },
     strategies: {
         deduplication: {
@@ -865,6 +923,8 @@ function mergeCompress(
         protectedTools: [...new Set([...base.protectedTools, ...(override.protectedTools ?? [])])],
         protectTags: override.protectTags ?? base.protectTags,
         protectUserMessages: override.protectUserMessages ?? base.protectUserMessages,
+        summarizerModel: override.summarizerModel ?? base.summarizerModel,
+        summarizerTimeoutMs: override.summarizerTimeoutMs ?? base.summarizerTimeoutMs,
     }
 }
 

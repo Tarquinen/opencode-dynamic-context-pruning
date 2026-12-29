@@ -102,21 +102,41 @@ export function events(text = "MOCK_OK", call) {
 
 export async function createMock(WebSocketServer) {
     const requests = []
+    const behavior = { failSummarizer: false }
+    function isSummarizerCall(body) {
+        return JSON.stringify(body.input).includes("DCP external summarizer")
+    }
     function respond(body) {
         const tool = body.tools?.find((tool) => tool.name === "compress")
         const text = JSON.stringify(body.input)
+        // Stateless generate calls from the external-summarizer feature arrive
+        // as ordinary provider requests carrying the summarizer prompt.
+        if (isSummarizerCall(body)) return events("EXTERNAL_SUMMARY")
         if (text.includes("You MUST summarize the conversation above"))
             return events("## Objective\nDCP_NATIVE_SUMMARY: preserve the completed test work.")
         if (!tool || text.includes("LAB_SUMMARY") || text.includes("function_call_output"))
             return events()
+        // Anchor on the lab payload: injected example IDs in prompt/tool text
+        // (e.g. "@4@") appear earlier in the request than the real message ID
+        // DCP appends to the payload message.
+        const payloadIndex = text.indexOf("OLD_PAYLOAD")
+        const anchored = payloadIndex >= 0 ? text.slice(payloadIndex) : text
         const ref =
+            anchored.match(/@[1-9]\d*@/)?.[0] ??
+            anchored.match(/<dcp-message-id[^>]*>(m\d+)<\/dcp-message-id>/)?.[1] ??
             text.match(/@[1-9]\d*@/)?.[0] ??
             text.match(/<dcp-message-id[^>]*>(m\d+)<\/dcp-message-id>/)?.[1]
         if (!ref) return events("MISSING_DCP_IDS")
-        const message = tool.parameters?.properties?.content?.items?.properties?.messageId
+        const items = tool.parameters?.properties?.content?.items
+        const message = items?.properties?.messageId
+        // In external-summarizer mode the schema makes summary optional; the
+        // session model then omits it and DCP generates the text itself.
+        const summaryRequired =
+            !Array.isArray(items?.required) || items.required.includes("summary")
+        const summary = summaryRequired ? { summary: "LAB_SUMMARY" } : {}
         const item = message
-            ? { messageId: ref, topic: "Lab", summary: "LAB_SUMMARY" }
-            : { startId: ref, endId: ref, summary: "LAB_SUMMARY" }
+            ? { messageId: ref, topic: "Lab", ...summary }
+            : { startId: ref, endId: ref, ...summary }
         return events(undefined, { topic: "Lab", content: [item] })
     }
     const server = createServer(async (request, response) => {
@@ -124,6 +144,13 @@ export async function createMock(WebSocketServer) {
         for await (const chunk of request) chunks.push(chunk)
         const body = JSON.parse(Buffer.concat(chunks).toString())
         requests.push({ transport: "http", body })
+        if (behavior.failSummarizer && isSummarizerCall(body)) {
+            response.writeHead(500, { "content-type": "application/json" })
+            response.end(
+                JSON.stringify({ error: { message: "mock summarizer failure", type: "mock" } }),
+            )
+            return
+        }
         response.writeHead(200, { "content-type": "text/event-stream" })
         for (const event of respond(body))
             response.write(`event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`)
@@ -141,6 +168,7 @@ export async function createMock(WebSocketServer) {
     return {
         url: `http://127.0.0.1:${server.address().port}/v1`,
         requests,
+        behavior,
         async close() {
             for (const socket of sockets.clients) socket.terminate()
             sockets.close()

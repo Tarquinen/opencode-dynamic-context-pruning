@@ -58,6 +58,8 @@ export interface CompressionBlock {
     createdAt: number
     deactivatedAt?: number
     deactivatedByBlockId?: number
+    // "providerID/modelID" when an external summarizer authored this summary.
+    summarizerModel?: string
     summary: string
 }
 

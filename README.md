@@ -45,6 +45,17 @@ DCP supports two compression modes:
 
 In `range` mode, when a new compression overlaps an earlier one, the earlier summary is nested inside the new one so information is preserved through layers of compression rather than diluted away. In both modes, protected tool outputs (such as subagents and skills) and protected file patterns are kept in compression summaries, ensuring that the most important information is never lost. You can also enable `protectUserMessages` to preserve your messages verbatim during compression, though note that large prompts (e.g. copy-pasting log files in the prompt) will then never be compressed away.
 
+#### External summarizer (opt-in, OpenCode V2)
+
+By default the session model writes compression summaries itself, as part of its `compress` tool call. On OpenCode V2 you can instead offload summary authorship to a separate model — typically a cheaper or local one — with two keys under `compress`:
+
+- `summarizerModel`: the model that writes summary text, as `"providerID/modelID"` (for example `"provider/model"`). Unset (the default), compression behaves exactly as before.
+- `summarizerTimeoutMs`: per-call timeout for one summarizer generation, in milliseconds (default `180000`, minimum `1000`). Raise it for very slow local models.
+
+The session model still decides _what_ to compress and provides the topics; only the summary _text_ comes from the summarizer model, generated through OpenCode's stateless generate API — no extra sessions are created and DCP never handles provider credentials. Nested (previously compressed) summaries and all protected content are still preserved verbatim by DCP itself, never re-summarized. Blocks written by the external model record it in their persisted `summarizerModel` field.
+
+This is V2-only: on V1, or on a V2 host without the generate API, a configured summarizer is ignored with a startup warning and summaries stay in-band. The generate API resolves provider credentials from OpenCode's credential store, so a provider configured only with an inline `apiKey` in `opencode.json` may need its key added through OpenCode's auth flow as well. If a summarizer call fails or times out, DCP falls back to a summary the session model supplied anyway; with no fallback text the whole `compress` call fails before any state is applied, leaving the conversation untouched. Summarizer calls run inside the `compress` tool call, one per compressed entry, so large batches on slow models take proportionally longer.
+
 ### Deduplication
 
 Identifies repeated tool calls (same tool, same arguments) and keeps only the most recent output. Recalculated when the compress tool runs, so prompt cache is only impacted alongside compression.
@@ -162,6 +173,12 @@ Each level overrides the previous, so project settings take priority over global
         // Preserve your messages during compression.
         // Warning: large copy-pasted prompts will never be compressed away
         "protectUserMessages": false,
+        // Optional (OpenCode V2 only): external model that authors compression
+        // summaries as "providerID/modelID". The session model still chooses
+        // what to compress. Unset = session model writes summaries.
+        // "summarizerModel": "provider/model",
+        // Per-call summarizer timeout in milliseconds (only with summarizerModel)
+        "summarizerTimeoutMs": 180000,
     },
     // Automatic pruning strategies
     "strategies": {

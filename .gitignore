@@ -28,6 +28,19 @@ Thumbs.db
 # OpenCode
 .opencode/
 
+# AI assistants and agent harnesses (local state; may contain credentials)
+.claude
+.gemini
+.muse
+.agents
+.cursor
+.codex
+.continue
+.copilot
+.aider*
+.mcp.json
+CLAUDE.local.md
+
 # Python cache
 __pycache__/
 *.py[cod]

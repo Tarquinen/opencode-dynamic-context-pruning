@@ -3,18 +3,33 @@ import type { Logger } from "../logger"
 import type { PromptStore } from "../prompts/store"
 import type { CompressionBlock, CompressionMode, SessionState, WithParts } from "../state"
 
+// Generates summary text with a configured external model. Contract:
+// resolves with non-empty trimmed text; rejects on any failure (including
+// empty results and timeouts). Hosts without a generate capability (V1,
+// older V2) simply never supply one.
+export type SummarizerFn = (input: {
+    providerID: string
+    modelID: string
+    prompt: string
+    timeoutMs: number
+}) => Promise<string>
+
 export interface ToolContext {
     client: any
     state: SessionState
     logger: Logger
     config: PluginConfig
     prompts: PromptStore
+    summarize?: SummarizerFn
+    // Context window of the configured summarizer model, when the host knows it.
+    summarizerContextLimit?: number
 }
 
 export interface CompressRangeEntry {
     startId: string
     endId: string
-    summary: string
+    // Optional only in external-summarizer mode, where the plugin authors it.
+    summary?: string
 }
 
 export interface CompressRangeToolArgs {
@@ -25,7 +40,8 @@ export interface CompressRangeToolArgs {
 export interface CompressMessageEntry {
     messageId: string
     topic: string
-    summary: string
+    // Optional only in external-summarizer mode, where the plugin authors it.
+    summary?: string
 }
 
 export interface CompressMessageToolArgs {
@@ -105,4 +121,5 @@ export interface CompressionStateInput {
     compressMessageId: string
     compressCallId?: string
     summaryTokens: number
+    summarizerModel?: string
 }
