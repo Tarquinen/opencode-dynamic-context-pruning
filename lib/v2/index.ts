@@ -40,6 +40,17 @@ export async function report(logger: Logger, text: string, sessionID?: string) {
     logger.debug("V2 report (display pending)", { sessionID, text })
 }
 
+type AgentPermissions = { permissions: Array<{ action: string; resource: string; effect: string }> }
+
+// The OpenCode docs return the agent itself, while the installed @opencode/client types
+// wrap it as { location, data }. Accept either shape.
+function agentInfo(response: unknown): AgentPermissions | undefined {
+    if (!response || typeof response !== "object") return undefined
+    if ("permissions" in response) return response as AgentPermissions
+    const data = (response as { data?: unknown }).data
+    return data && typeof data === "object" ? (data as AgentPermissions) : undefined
+}
+
 export async function setup(ctx: Plugin.Context) {
     const warnings = {
         tui: {
@@ -126,7 +137,8 @@ export async function setup(ctx: Plugin.Context) {
             session.agent ??
             entries.findLast((entry) => entry.type === "assistant")?.agent
         if (!selected) throw new Error("DCP commands require a session with a selected agent")
-        const { data: agent } = await ctx.agent.get({ agentID: selected })
+        const agent = agentInfo(await ctx.agent.get({ agentID: selected }))
+        if (!agent) throw new Error(`DCP could not load agent "${selected}"`)
         let state = sessions.get(sessionID)
         if (!state) {
             state = createSessionState("compact")
